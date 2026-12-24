@@ -1,6 +1,6 @@
 ; --- bj_session.asm ---
 
-; Save the scene, hide the normal interface, run blackjack, then restore the scene and its view; retain the original exit message condition.
+; Restore the saved scene before Rudy's parting message.
 RunBlackjack:
     ld a, [wSceneId]
     ld [wBJSavedScene], a
@@ -18,7 +18,7 @@ RunBlackjack:
     ld [wSceneId], a
     call ReloadC2View
     ld a, [wBJExit]
-    cp $ff
+    cp BJExitAfterHand
     ret nz
 
     ld a, $4e
@@ -27,10 +27,8 @@ RunBlackjack:
 
 ; --- bj_map.asm ---
 
-; Pause the timer and LCD, load card graphics and UI map five, then restore them.
+; Load the card graphics and table map with the LCD off.
 LoadBJMap:
-
-
 Call_029_6971:
     call RequestTimer
     call DisableLcd
@@ -43,45 +41,39 @@ Call_029_6971:
 
 ; --- bj_rounds.asm ---
 
-; Run betting, player/dealer hands, and replay input; reset the deck when fewer than sixteen cards remain and stop on the original exit conditions.
+; Carry the previous bet into each round. The first proposal is the maximum.
 PlayBJRounds:
-
-
 Call_029_6986:
     xor a
     ld [wBJExit], a
-    ld a, $0a
+    ld a, BJMaxBet
     ld [wBJBet], a
 
-; Reset the blackjack deck before checking the next round.
 BJRoundResetDeck:
 jr_029_698f:
     call ResetBJDeck
 
-; Check chips and remaining cards before preparing the next blackjack hand.
 BJRoundCheck:
-
 Jump_029_6992:
     ld a, [wChips]
     cp $00
     jr nz, BJRoundCheckDeck
 
-    ld a, $0f
+    ld a, BJTextNoChips
     call ShowBJText
     ld a, $8c
     call WaitTicks
     jp BJRoundExit
 
-
-; Set card bias and check whether the deck has enough cards.
+; Choose the dealing mode before checking whether to reshuffle.
 BJRoundCheckDeck:
 jr_029_69a6:
     call SetBJBias
     ld a, [wBJLeft]
-    cp $10
+    cp BJMinCardsForRound
     jr nc, BJRoundPlayHand
 
-    ld a, $0d
+    ld a, BJTextShuffle
     call ShowBJText
     ld a, $27
     call PlayAudio
@@ -90,8 +82,7 @@ jr_029_69a6:
     call ShowBJPause
     jr BJRoundResetDeck
 
-; Clear hands and run four draw-before-store deals; reveal player slot 7 before betting.
-; Reveal slots 1/6 after betting; dealer slot 0 stays displayed as a back.
+; Reveal only the second player card before betting. The dealer keeps the first card face down.
 BJRoundPlayHand:
 jr_029_69c4:
     call ShowBJChips
@@ -112,13 +103,13 @@ jr_029_69c4:
     call PlayBJDealer
     call ShowBJPause
     ld a, [wBJExit]
-    cp $ff
+    cp BJExitAfterHand
     ret z
 
-    ld a, $15
+    ld a, BJTextChips
     call ShowBJText
     call ShowBJChips
-    ld a, $03
+    ld a, BJTextPlayAgain
     call ShowBJText
     ld a, $00
     ld [wBJChoice], a
@@ -133,35 +124,29 @@ jr_029_69c4:
     call LoadBJTable
     jp BJRoundCheck
 
-
-; Finish the replay prompt and return from the round loop.
 BJRoundFinishPrompt:
 jr_029_6a23:
     call SubmitOam
     call ShowBJPause
-    ld a, $04
+    ld a, BJTextLeave
     call ShowBJText
     ld a, $3c
     call WaitTicks
 
-; Return from the blackjack round loop.
 BJRoundExit:
-
 Jump_029_6a33:
     ret
 
 ; --- bj_pause.asm ---
 
-; Show the original regional prompt rows, submit them, and wait thirty ticks.
+; Clear the entire prompt with one multiline string.
 ShowBJPause:
-
-
 Call_029_6a34:
     xor a
     ld [wTextX], a
     ld a, $0d
     ld [wTextY], a
-    ld a, $20
+    ld a, UsListMarkBJClear
     ld [wListMark], a
     call ShowListText
     call SubmitMapQueue
@@ -171,10 +156,8 @@ Call_029_6a34:
 
 ; --- bj_first.asm ---
 
-; Draw each old slot value, then store a new card, in slot order 0,1,6,7; wait $20 ticks each.
+; Walk BJFirstSlots backwards. Draw the back in each empty slot before storing its card.
 DealBJFirst4:
-
-
 Call_029_6a4e:
     ld d, a
     ld a, $03
@@ -183,7 +166,6 @@ Call_029_6a4e:
     ldh [hBJLoop+1], a
     ld a, d
 
-; Display the current slot before selecting and storing its newly dealt card.
 BJDealFirstSlot:
 jr_029_6a58:
     ld bc, BJFirstSlots
@@ -218,17 +200,15 @@ BJFirstSlots:
 
 ; --- bj_sum.asm ---
 
-; Read six hand slots, count cards and aces, and reduce aces by ten while the total exceeds twenty-one; retain the original special markers.
+; Start with each ace worth 11. Scan all six slots, counting only occupied ones.
 SumBJHand:
-
 Call_029_6a89:
     xor a
     ld [wBJTotal], a
     ld [wBJAces], a
     ld [wBJCount], a
-    ld de, $0005
+    ld de, BJHandSize - 1
 
-; Read the next of six hand slots in reverse order.
 BJSumNextSlot:
 jr_029_6a96:
     ld a, [wBJHandPtr]
@@ -246,7 +226,7 @@ jr_029_6a96:
     ld [wBJCount], a
     pop af
 
-; Look up the card face and count aces.
+; Card zero contributes no points.
 BJSumCardFace:
 jr_029_6aad:
     ld l, a
@@ -254,8 +234,8 @@ jr_029_6aad:
     ld bc, BJCardFaces
     add hl, bc
     ld a, [hl]
-    and $0f
-    cp $0b
+    and BJPointsMask
+    cp BJAcePoints
     jr nz, BJSumAddFace
 
     push af
@@ -264,7 +244,6 @@ jr_029_6aad:
     ld [wBJAces], a
     pop af
 
-; Add the face value to the running hand total.
 BJSumAddFace:
 jr_029_6ac4:
     ld hl, wBJTotal
@@ -274,33 +253,30 @@ jr_029_6ac4:
     bit 7, d
     jr z, BJSumNextSlot
 
-; Distinguish a two-card 21 from a longer 21.
+; Check again after each ace reduction so a soft 21 gets the same marker.
 BJSumCheckTwentyOne:
 jr_029_6ace:
-    cp $15
+    cp BJTargetScore
     jr nz, BJSumReduceAces
 
     ld a, [wBJCount]
     cp $02
     jr nz, BJSumLongTwentyOne
 
-    ld a, $ff
+    ld a, BJScoreNatural
     ld [wBJTotal], a
     ret
 
-
-; Store marker 95h for a hand of 21 with more than two cards.
 BJSumLongTwentyOne:
 jr_029_6adf:
-    ld a, $95
+    ld a, BJScoreLong21
     ld [wBJTotal], a
     ret
 
-
-; Reduce an ace by ten while the total exceeds 21.
+; Count one ace as 1 instead of 11, then test the new total.
 BJSumReduceAces:
 jr_029_6ae5:
-    cp $16
+    cp BJTargetScore + 1
     jr c, BJSumStoreTotal
 
     ld a, [wBJAces]
@@ -311,16 +287,14 @@ jr_029_6ae5:
     dec a
     ld [wBJAces], a
     ld a, [wBJTotal]
-    sub $0a
+    sub BJAceReduction
     ld [wBJTotal], a
     jr BJSumCheckTwentyOne
 
-; Use zero when the hand exceeds 21 without an adjustable ace.
 BJSumBust:
 jr_029_6b01:
     xor a
 
-; Store the final total or bust marker.
 BJSumStoreTotal:
 jr_029_6b02:
     ld [wBJTotal], a
@@ -328,10 +302,8 @@ jr_029_6b02:
 
 ; --- bj_bet.asm ---
 
-; Save the chip balance, use wChips for a bet from one to min(ten, available chips), then deduct the confirmed bet.
+; Save the balance in wBJFunds. The chip display doubles as the bet selector.
 ChooseBJBet:
-
-
 Call_029_6b06:
     ld a, [wChips]
     ld [wBJFunds], a
@@ -344,35 +316,34 @@ Call_029_6b06:
 
     ld [wChips], a
 
-; Draw the current bet amount in the chip display.
 BJBetDrawAmount:
 jr_029_6b1c:
     ld a, $00
     ld [wTextX], a
     ld a, $0f
     ld [wTextY], a
-    ld a, $1f
+    ld a, C2ListMarkBJBet
     ld [wListMark], a
     call ShowListText
     call SubmitMapQueue
 
-; Poll confirmation and increase or decrease presses.
+; Right and down raise the bet. A confirms before any direction takes effect.
 BJBetPollInput:
 jr_029_6b31:
     call NextRandom
     call PollJoy
     ld a, [wJoyPress]
-    and $f1
+    and PADF_A | PADF_LEFT | PADF_RIGHT | PADF_UP | PADF_DOWN
     jr z, BJBetPollInput
 
-    bit 0, a
+    bit PADB_A, a
     jr nz, BJBetConfirm
 
-    and $90
+    and PADF_DOWN | PADF_RIGHT
     jr z, BJBetDecrease
 
     ld a, [wChips]
-    cp $0a
+    cp BJMaxBet
     jr z, BJBetPollInput
 
     ld hl, wBJFunds
@@ -384,11 +355,10 @@ jr_029_6b31:
     ld [wChips], a
     jr BJBetDrawAmount
 
-; Lower the proposed bet unless it is already one.
 BJBetDecrease:
 jr_029_6b5c:
     ld a, [wChips]
-    cp $01
+    cp BJMinBet
     jr z, BJBetPollInput
 
     ld a, [wChips]
@@ -396,10 +366,10 @@ jr_029_6b5c:
     ld [wChips], a
     jr BJBetDrawAmount
 
-; Store and deduct the chosen bet from available chips.
+; Replace the displayed bet with the balance after the wager.
 BJBetConfirm:
 jr_029_6b6c:
-    ld a, $01
+    ld a, BJTextBetConfirmed
     call ShowBJText
     ld a, [wChips]
     ld [wBJBet], a
@@ -413,40 +383,31 @@ jr_029_6b6c:
 
 ; --- bj_dealer.asm ---
 
-; A player $ff wins before dealer reveal; otherwise resolve bust, reveal the dealer, draw, and compare encoded scores.
+; A player natural wins before the dealer reveals a card, even if both hands are natural.
 PlayBJDealer:
-
-
 Call_029_6b89:
     ld a, [wBJPlayer]
-    cp $ff
+    cp BJScoreNatural
     jr nz, BJDealerCheckPlayerZero
 
-; Set result two and enter the shared blackjack settlement.
 BJPlayerWin:
-
 Jump_029_6b90:
 jr_029_6b90:
-    ld a, $02
+    ld a, BJResultWin
     jp PayBJResult
 
-
-; Check the zero player result before revealing the dealer hand.
 BJDealerCheckPlayerZero:
 jr_029_6b95:
-    cp $00
+    cp BJScoreBust
     jr nz, BJDealerReveal
 
-; Set result one and enter the shared blackjack settlement.
 BJPlayerLose:
-
 Jump_029_6b99:
 jr_029_6b99:
-    ld a, $01
+    ld a, BJResultLoss
     jp PayBJResult
 
-
-; Reveal dealer slot 0, then score its stored hand.
+; A = 0 selects the hidden first card, then the dealer hand.
 BJDealerReveal:
 jr_029_6b9e:
     xor a
@@ -455,13 +416,13 @@ jr_029_6b9e:
     call ScoreBJHand
     ld [wBJDealer], a
 
-; Pause and decide whether the dealer should draw again.
+; At 17 or more, compare scores immediately. Below 17, a lead can still end the hand.
 BJDealerTurnLoop:
 jr_029_6ba9:
     ld a, $20
     call WaitTicks
     ld a, [wBJDealer]
-    cp $11
+    cp BJDealerStandMin
     jr nc, BJDealerCompareFinal
 
     ld a, [wBJDealer]
@@ -470,19 +431,19 @@ jr_029_6ba9:
     jr nz, BJDealerCheckLead
 
     ld a, [wBJBias]
-    cp $00
+    cp BJBiasRandom
     jr nz, BJDealerDealBiased
 
-; Compare dealer and player totals before another draw.
+; In random mode a tie below 17 also loses. Comparing the mode with zero clears carry.
 BJDealerCheckLead:
 jr_029_6bc5:
     jr nc, BJPlayerLose
 
     ld a, [wBJBias]
-    cp $00
+    cp BJBiasRandom
     jr z, BJDealerDealRandom
 
-; Choose a bias-specific target for the dealer draw.
+; Only one side uses DealBJNear21. The other gets DealBJBelow.
 BJDealerDealBiased:
 jr_029_6bce:
     ld a, [wBJDealer]
@@ -490,26 +451,23 @@ jr_029_6bce:
     ld a, [wBJNextD]
     ldh [hBJSlot], a
     ld a, [wBJBias]
-    cp $01
+    cp BJBiasDealerNear21
     jr nz, BJDealerDealBelow
 
     call DealBJNear21
     jr BJDealerShowNewCard
 
-; Use the below-target dealing path for this bias mode.
 BJDealerDealBelow:
 jr_029_6be5:
     call DealBJBelow
     jr BJDealerShowNewCard
 
-; Use the unbiased random dealing path.
 BJDealerDealRandom:
 jr_029_6bea:
     ld a, [wBJNextD]
     ldh [hBJSlot], a
     call DealBJRandom
 
-; Draw and score the newly dealt dealer card.
 BJDealerShowNewCard:
 jr_029_6bf2:
     ld a, [wBJNextD]
@@ -517,13 +475,13 @@ jr_029_6bf2:
     xor a
     call ScoreBJHand
     ld [wBJDealer], a
-    cp $00
+    cp BJScoreBust
     jr z, BJPlayerWin
 
-    cp $ff
+    cp BJScoreNatural
     jr z, BJPlayerLose
 
-    bit 7, a
+    bit BJScoreSpecialBit, a
     jr nz, BJDealerCompareFinal
 
     ld a, [wBJNextD]
@@ -532,7 +490,7 @@ jr_029_6bf2:
     cp BJPlayerFirstSlot
     jr nz, BJDealerTurnLoop
 
-; Compare final dealer and player totals.
+; Keep the encoded scores for the comparison so a natural outranks a longer 21.
 BJDealerCompareFinal:
 jr_029_6c16:
     ld a, [wBJDealer]
@@ -544,20 +502,19 @@ jr_029_6c16:
 
     jp BJPlayerWin
 
-
-; Pass result zero into the shared settlement path.
+; Fall through with BJResultTie.
 BJDealerTie:
 jr_029_6c25:
     xor a
 
 ; --- bj_result.asm ---
 
-; Show the result and cue, then pay one bet on a tie, zero on a loss, or two bets on a win; player blackjack doubles the win payout again.
+; Return the stake on a tie. A win pays twice the bet, or four times for a natural.
 PayBJResult:
-
 Jump_029_6c26:
     ld [wBJResult], a
-    add $0a
+    ; Tie, loss and win occupy consecutive text entries. Only a win changes the cue.
+    add BJTextResultBase
     call ShowBJText
     ld a, [wBJResult]
     and $02
@@ -568,17 +525,17 @@ Jump_029_6c26:
     xor a
     ld [wBJPayout], a
     ld a, [wBJResult]
-    cp $00
+    cp BJResultTie
     jr z, BJResultReturnBet
 
-    cp $01
+    cp BJResultLoss
     jr z, BJResultPayChips
 
     ld a, [wBJBet]
     add a
     ld [wBJPayout], a
     ld a, [wBJPlayer]
-    cp $ff
+    cp BJScoreNatural
     jr nz, BJResultPayChips
 
     ld a, [wBJPayout]
@@ -586,37 +543,32 @@ Jump_029_6c26:
     ld [wBJPayout], a
     jr BJResultPayChips
 
-; Set a tie payout equal to the original bet.
 BJResultReturnBet:
 jr_029_6c63:
     ld a, [wBJBet]
     ld [wBJPayout], a
 
-; Pass the calculated payout to the chip update routine.
 BJResultPayChips:
 jr_029_6c69:
     jp PayBJChips
 
 ; --- bj_player.asm ---
 
-; Score the player hand and process hit/stand input; stop on a special result or after the sixth card.
+; An opening 21 skips the prompt. After each hit, stop on a bust, a 21 or the sixth card.
 PlayBJPlayer:
-
-
 Call_029_6c6c:
     ld a, $01
     call ScoreBJHand
     ld [wBJPlayer], a
-    cp $00
+    cp BJScoreBust
     jr z, BJPlayerChooseAction
 
-    bit 7, a
+    bit BJScoreSpecialBit, a
     ret nz
 
-; Show the action prompt and read the next hit or stand choice.
 BJPlayerChooseAction:
 jr_029_6c7b:
-    ld a, $02
+    ld a, BJTextHitOrStand
     call ShowBJText
     xor a
     ld [wBJChoice], a
@@ -627,7 +579,7 @@ jr_029_6c7b:
     jr nz, BJPlayerStand
 
     ld a, [wBJBias]
-    cp $00
+    cp BJBiasRandom
     jr z, BJPlayerDealRandom
 
     ld a, [wBJPlayer]
@@ -635,26 +587,23 @@ jr_029_6c7b:
     ld a, [wBJNextP]
     ldh [hBJSlot], a
     ld a, [wBJBias]
-    cp $01
+    cp BJBiasDealerNear21
     jr nz, BJPlayerDealNear21
 
     call DealBJBelow
     jr BJPlayerShowNewCard
 
-; Use the near-21 dealing path for this bias mode.
 BJPlayerDealNear21:
 jr_029_6caf:
     call DealBJNear21
     jr BJPlayerShowNewCard
 
-; Use the unbiased random dealing path.
 BJPlayerDealRandom:
 jr_029_6cb4:
     ld a, [wBJNextP]
     ldh [hBJSlot], a
     call DealBJRandom
 
-; Draw the new card, pause, and rescore the player hand.
 BJPlayerShowNewCard:
 jr_029_6cbc:
     ld a, [wBJNextP]
@@ -664,10 +613,10 @@ jr_029_6cbc:
     ld a, $01
     call ScoreBJHand
     ld [wBJPlayer], a
-    cp $00
+    cp BJScoreBust
     jr z, BJPlayerDone
 
-    bit 7, a
+    bit BJScoreSpecialBit, a
     jr nz, BJPlayerDone
 
     ld a, [wBJNextP]
@@ -676,13 +625,10 @@ jr_029_6cbc:
     cp BJHandSlotCount
     jr nz, BJPlayerChooseAction
 
-; Return after a special total or the sixth card.
 BJPlayerDone:
 jr_029_6ce3:
     ret
 
-
-; Finish the player turn after a stand choice.
 BJPlayerStand:
 jr_029_6ce4:
     call SubmitOam
@@ -691,10 +637,8 @@ jr_029_6ce4:
 
 ; --- bj_action.asm ---
 
-; Move the cursor between hit and stand with the original regional coordinates; confirm with cue $19.
+; Hit/stand and replay share this cursor. wBJChoice holds the horizontal offset.
 ChooseBJAction:
-
-
 Call_029_6ceb:
 jr_029_6ceb:
     ld a, [wBJChoice]
@@ -705,19 +649,18 @@ jr_029_6ceb:
     call DrawBankCursor
     call SubmitOam
 
-; Poll the hit-or-stand input.
 BJActionPollInput:
 jr_029_6cfe:
     call NextRandom
     call PollJoy
     ld a, [wJoyPress]
-    and $31
+    and PADF_LEFT | PADF_RIGHT | PADF_A
     jr z, BJActionPollInput
 
-    bit 0, a
+    bit PADB_A, a
     jr nz, BJActionConfirm
 
-    and $20
+    and PADF_LEFT
     jr z, BJActionSelectStand
 
     ld a, $19
@@ -726,7 +669,6 @@ jr_029_6cfe:
     ld [wBJChoice], a
     jr ChooseBJAction
 
-; Move the action cursor to stand.
 BJActionSelectStand:
 jr_029_6d1e:
     ld a, $19
@@ -735,7 +677,6 @@ jr_029_6d1e:
     ld [wBJChoice], a
     jr ChooseBJAction
 
-; Confirm the selected action.
 BJActionConfirm:
 jr_029_6d2a:
     ld a, $19
@@ -744,10 +685,8 @@ jr_029_6d2a:
 
 ; --- bj_card.asm ---
 
-; Read the card in slot A, map it to its rank/suit byte, play cue $25, and draw it.
+; Slot A holds a card ID. ID zero draws a card back.
 ShowBJHandCard:
-
-
 Call_029_6d30:
     ld [wBJSlot], a
     ld l, a
@@ -769,10 +708,8 @@ Call_029_6d30:
 
 ; --- bj_deal.asm ---
 
-; Choose card IDs one through fifty-two, retry used cards, then store the new card and update the remaining count.
+; Reject zero and IDs outside the deck. StoreBJCard retries duplicates.
 DealBJRandom:
-
-
 Call_029_6d52:
 Jump_029_6d52:
 jr_029_6d52:
@@ -791,9 +728,8 @@ jr_029_6d52:
     ldh a, [hBJSlot]
     ld [wBJFace], a
 
-; Convert the pending card to its byte/bit index; reject used cards, mark a new card, store its hand slot, and decrement the remaining count.
+; Card IDs start at 1. Subtract one before indexing the bitmap, most significant bit first.
 StoreBJCard:
-
 Jump_029_6d6f:
     ld a, [wBJBitId]
     dec a
@@ -827,8 +763,7 @@ Jump_029_6d6f:
     ldh [hBJSlot], a
     jr DealBJRandom
 
-; Mark the unused card, store it in the current hand slot, and decrement the deck count.
-; The tail updates the remaining-card count without redrawing the stored hand card.
+; Mark and store the card. Callers decide when to reveal it.
 BJStoreUnusedCard:
 jr_029_6da9:
     ldh a, [hBJByte]
@@ -868,16 +803,14 @@ BJMasks:
 
 ; --- bj_target_deal.asm ---
 
-; Seek an unused card from the requested twenty-one-minus-score group; use random dealing if the target or search fails.
+; Search for the gap to 21 only when a single card can fill it.
 DealBJNear21:
-
     ldh a, [hBJLoop]
     ld [wBJCard], a
     ldh a, [hBJSlot]
     ld [wBJFace], a
-    ld a, $15
+    ld a, BJTargetScore
 
-; Replace the target score with 21 minus that score.
 BJNear21ComputeGap:
 jr_029_6df5:
     ld hl, wBJTarget
@@ -885,10 +818,10 @@ jr_029_6df5:
     ld [hl], a
     jr z, BJNear21RandomFallback
 
-    cp $0c
+    cp BJAcePoints + 1
     jr nc, BJNear21RandomFallback
 
-; Search the rank and reject only a set sign bit; candidate zero also reaches StoreBJCard.
+; Only bit 7 signals failure here. A zero candidate still reaches StoreBJCard.
 BJTargetPickRank:
 jr_029_6e00:
     call PickBJRank
@@ -899,8 +832,6 @@ jr_029_6e00:
     ld [wBJBitId], a
     jp StoreBJCard
 
-
-; Restore the saved loop and slot state before random dealing.
 BJNear21RandomFallback:
 jr_029_6e10:
     ld a, [wBJCard]
@@ -909,27 +840,25 @@ jr_029_6e10:
     ldh [hBJSlot], a
     jp DealBJRandom
 
-; Select the original score-dependent target or player-minus-dealer-minus-one target; use random dealing if it is invalid.
+; With fewer than nine points to 21, request a ten. Otherwise use the gap between hands.
 DealBJBelow:
-
-
 Call_029_6e1d:
     ldh a, [hBJLoop]
     ld [wBJCard], a
     ldh a, [hBJSlot]
     ld [wBJFace], a
-    ld a, $15
+    ld a, BJTargetScore
     ld hl, wBJTarget
     sub [hl]
     ld [hl], a
     cp $09
     jr nc, BJBelowUseScoreGap
 
-    ld a, $0a
+    ld a, BJTenPoints
     ld [wBJTarget], a
     jr BJTargetPickRank
 
-; Use player minus dealer minus one; only zero/sign are rejected, so targets above eleven can reach the rank search.
+; Player minus dealer minus one can exceed 11. Only zero and negative bytes fail.
 BJBelowUseScoreGap:
 jr_029_6e39:
     ld a, [wBJPlayer]
@@ -943,7 +872,6 @@ jr_029_6e39:
     bit 7, a
     jr z, BJTargetPickRank
 
-; Restore the saved loop and slot state before random dealing.
 BJBelowRandomFallback:
 jr_029_6e4c:
     ld a, [wBJCard]
@@ -954,21 +882,18 @@ jr_029_6e4c:
 
 ; --- bj_rank.asm ---
 
-; Select the original ace, ten-point, or descending rank search for the pending target.
+; Handle all ten-point ranks together. An ace can also be found as the lowest rank.
 PickBJRank:
-
-
 Call_029_6e59:
     ld a, [wBJTarget]
-    cp $0a
+    cp BJTenPoints
     jp z, PickBJTen
 
-    cp $0b
+    cp BJAcePoints
     jr z, BJScanAceGroup
 
-; Scan lower rank groups for an unused card, using the original group offsets and returning $ff when exhausted.
+; Try lower ranks until one has an unused suit. Return $ff if none do.
 ScanBJRanks:
-
 Jump_029_6e65:
 jr_029_6e65:
     ld a, [wBJTarget]
@@ -980,8 +905,7 @@ jr_029_6e65:
     ld a, $ff
     ret
 
-
-; Select the used-card byte and half for the current rank.
+; Each bitmap byte covers two ranks. Select the high or low four bits.
 BJScanRankGroup:
 jr_029_6e73:
     srl a
@@ -1023,7 +947,7 @@ jr_029_6e73:
     add a
     ld [wBJScan], a
 
-; Load the first card ID and used bits for this rank.
+; The rank table stores the starting ID minus one.
 BJScanRankBase:
 jr_029_6eb2:
     ld a, [wBJTarget]
@@ -1035,7 +959,7 @@ jr_029_6eb2:
     ld a, [hl]
     ld [wBJScanId], a
 
-; Advance the card ID until an unused bit is found.
+; Advance past used suits. StoreBJCard rechecks the resulting ID.
 BJScanRankBit:
 jr_029_6ec2:
     ld a, [wBJScanId]
@@ -1049,8 +973,7 @@ jr_029_6ec2:
     ld a, [wBJScanId]
     ret
 
-
-; Check the ace group before falling back to ten-point cards.
+; Try the four aces first, then search ten-point cards.
 BJScanAceGroup:
 jr_029_6ed7:
     xor a
@@ -1065,9 +988,8 @@ jr_029_6ed7:
     dec a
     ld [wBJTarget], a
 
-; Search ten-point cards from ID thirty-seven upward, falling back to lower ranks if those cards are used.
+; IDs 37 through 52 span the bottom half of byte 4 and the playable bits in bytes 5 and 6.
 PickBJTen:
-
 Jump_029_6eee:
     ld a, $24
     ld [wBJScan], a
@@ -1075,7 +997,6 @@ Jump_029_6eee:
     ldh [hBJByte], a
     ldh [hBJBit], a
 
-; Test the next ten-point card ID against the used-card mask.
 BJScanTenCard:
 jr_029_6ef9:
     ld a, [wBJScan]
@@ -1108,7 +1029,7 @@ jr_029_6ef9:
     ldh a, [hBJByte]
     inc a
     ldh [hBJByte], a
-    cp $07
+    cp BJUsedBitmapBytes
     jr nz, BJScanTenCard
 
     ld a, [wBJTarget]
@@ -1116,8 +1037,6 @@ jr_029_6ef9:
     ld [wBJTarget], a
     jp ScanBJRanks
 
-
-; Return the unused ten-point card ID.
 BJScanTenFound:
 jr_029_6f37:
     ld a, [wBJScan]
@@ -1127,24 +1046,25 @@ jr_029_6f37:
 
 BJHalfMasks:
     db $f0, $0f
-; Index five keeps base $12: probes cards 21..24 but returns IDs 19..22; StoreBJCard rechecks the returned ID.
+
+; Index 5 probes IDs 21..24 but uses base $12, yielding IDs 19..22.
+; Large DealBJBelow targets can index past this table into SetBJBias.
 BJRankBases:
     db $00, $04, $08, $0c, $10, $12, $18, $1c, $20
 
 ; --- bj_bias.asm ---
 
-; Select dealing mode from cash >= $1000, chips >= 200, and Rudy recognition; only the high recognized path latches exit.
+; High cash or chips give the dealer the near-21 draw. Rudy can also end the session.
 SetBJBias:
-
     ld a, [wC2Cash+1]
-    cp $10
+    cp HIGH(BJHighCash)
     jr nc, BJBiasHighFunds
 
     ld a, [wChips]
-    cp $c8
+    cp BJHighChips
     jr c, BJBiasLowFunds
 
-; Use mode one above either funds threshold; recognized Rudy also sets the session exit marker.
+; If Rudy recognizes Ace, finish this hand but skip the replay prompt.
 BJBiasHighFunds:
 jr_029_6f54:
     ld a, C2RudyKnows
@@ -1153,16 +1073,15 @@ jr_029_6f54:
     and $01
     jr z, BJBiasSetOne
 
-    ld a, $ff
+    ld a, BJExitAfterHand
     ld [wBJExit], a
 
-; Select dealing bias mode one.
 BJBiasSetOne:
 jr_029_6f65:
-    ld a, $01
+    ld a, BJBiasDealerNear21
     jr BJBiasStoreMode
 
-; Below both thresholds, use mode two for recognized Rudy and mode zero otherwise; keep any exit marker.
+; Below both thresholds, recognition gives Ace the near-21 draw. Otherwise deal at random.
 BJBiasLowFunds:
 jr_029_6f69:
     ld a, C2RudyKnows
@@ -1171,9 +1090,8 @@ jr_029_6f69:
     and $01
     jr z, BJBiasStoreMode
 
-    ld a, $02
+    ld a, BJBiasPlayerNear21
 
-; Store the selected dealing bias mode.
 BJBiasStoreMode:
 jr_029_6f77:
     ld [wBJBias], a
@@ -1181,10 +1099,8 @@ jr_029_6f77:
 
 ; --- bj_reset.asm ---
 
-; Clear both scores and all twelve hand slots, then set the next dealer/player slots to two/eight.
+; Clear both hands and reserve their first two slots for the opening deal.
 ClearBJHands:
-
-
 Call_029_6f7b:
     xor a
     ld [wBJDealer], a
@@ -1192,7 +1108,6 @@ Call_029_6f7b:
     ld c, BJLastHandSlot
     ld hl, wBJCards
 
-; Clear each of the twelve hand-card slots.
 BJClearHandSlots:
 jr_029_6f87:
     ld [hl+], a
@@ -1206,16 +1121,13 @@ jr_029_6f87:
     ld [wBJNextP], a
     ret
 
-; Clear six used-card bytes, set the seventh to $0f, and mark all fifty-two cards available.
+; The loop clears bytes 0..5. In the last byte, mark the four unused bits as taken.
 ResetBJDeck:
-
-
 Call_029_6f98:
     xor a
-    ld c, $05
+    ld c, BJUsedBitmapBytes - 2
     ld hl, wBJUsed
 
-; Clear the first six used-card bitmap bytes.
 BJClearUsedCardBytes:
 jr_029_6f9e:
     ld [hl+], a
@@ -1223,80 +1135,74 @@ jr_029_6f9e:
     bit 7, c
     jr z, BJClearUsedCardBytes
 
-    ld a, $0f
-    ld [wBJUsed+6], a
-    ld a, $34
+    ld a, BJUnusedCardBits
+    ld [wBJUsed + BJUsedBitmapBytes - 1], a
+    ld a, BJPlayableCardLimit - 1
     ld [wBJLeft], a
     ret
 
 ; --- bj_score.asm ---
 
-; Select the player or dealer hand from A, score it, display its total or special result, and return the stored score in A.
+; A = 0 for the dealer, 1 for Ace. Return the encoded score after drawing the result.
 ScoreBJHand:
-
-
 Call_029_6faf:
     push af
     cp $00
     jr nz, BJScorePlayerHand
 
-    ld a, $65
+    ld a, LOW(wBJCards + BJDealerFirstSlot)
     ld [wBJHandPtr], a
-    ld a, $c8
+    ld a, HIGH(wBJCards + BJDealerFirstSlot)
     ld [wBJHandPtr+1], a
     jr BJScoreSumHand
 
-; Select the player hand pointer.
 BJScorePlayerHand:
 jr_029_6fc0:
-    ld a, $6b
+    ld a, LOW(wBJCards + BJPlayerFirstSlot)
     ld [wBJHandPtr], a
-    ld a, $c8
+    ld a, HIGH(wBJCards + BJPlayerFirstSlot)
     ld [wBJHandPtr+1], a
 
-; Sum the selected hand and inspect special result markers.
 BJScoreSumHand:
 jr_029_6fca:
     call SumBJHand
     ld a, [wBJTotal]
-    bit 7, a
+    bit BJScoreSpecialBit, a
     jr z, BJScoreCheckBust
 
-    cp $ff
+    cp BJScoreNatural
     jr nz, BJScoreShowTotal
 
+    ; The saved hand selector picks the dealer or player message in each pair.
     pop af
-    or $06
+    or BJTextNaturalBase
     call ShowBJText
     ld a, [wBJTotal]
     ret
 
-
-; Check for a zero hand result and display its message.
 BJScoreCheckBust:
 jr_029_6fe2:
-    cp $00
+    cp BJScoreBust
     jr nz, BJScoreShowTotal
 
     pop af
-    or $08
+    or BJTextBustBase
     call ShowBJText
     ld a, [wBJTotal]
     ret
 
-
-; Draw the numeric score and restore the stored return value.
+; Reuse the ace counter to save the score. Display $95 as 21, then restore the marker.
 BJScoreShowTotal:
 jr_029_6ff0:
     ld [wBJAces], a
-    and $7f
+    and BJScoreDisplayMask
     ld [wBJTotal], a
     pop af
     xor a
     ld [wTextX], a
     ld a, $0d
     ld [wTextY], a
-    ld a, $09
+    ld a, C2ListMarkBJScore
     ld [wListMark], a
     call ShowListText
     call SubmitMapQueue
@@ -1306,10 +1212,8 @@ jr_029_6ff0:
 
 ; --- bj_ui.asm ---
 
-; Convert the remaining card count into two decimal tiles and submit the rectangle at $9811.
+; Queue the two-tile deck counter, replacing a leading zero with a blank.
 ShowBJLeft:
-
-
 Call_029_7014:
 Jump_029_7014:
     ld a, [wBJLeft]
@@ -1322,38 +1226,34 @@ Jump_029_7014:
     cp $00
     jr nz, BJLeftNonzeroTens
 
-    ld a, $7f
+    ld a, BJCounterBlank
     jr BJLeftWriteDigits
 
-; Set the visible tens digit when it is nonzero.
 BJLeftNonzeroTens:
 jr_029_702f:
-    or $80
+    or BJCounterDigitBase
 
-; Write the remaining-card digits to the map queue.
+; wBJRect holds the dimensions immediately before the two digit tiles.
 BJLeftWriteDigits:
 jr_029_7031:
     ld [wBJDigits], a
     ld a, [wBJDigits+1]
-    or $80
+    or BJCounterDigitBase
     ld [wBJDigits+1], a
-    ld l, $55
-    ld h, $c8
-    ld bc, $9811
+    ld l, LOW(wBJRect)
+    ld h, HIGH(wBJRect)
+    ld bc, _SCRN0 + 17
     call QueueTileRect
     call SubmitMapQueue
     ret
 
-; Split A into a byte tens count and a remainder by repeated subtraction of ten.
+; Store the tens and ones of A in wBJDigits.
 SplitBJDigits:
-
-
 Call_029_704a:
     ld [wBJDigits+1], a
     xor a
     ld [wBJDigits], a
 
-; Subtract tens until the remainder is below ten.
 BJSplitDigitsLoop:
 jr_029_7051:
     ld a, [wBJDigits+1]
@@ -1368,21 +1268,17 @@ jr_029_7051:
     ld [wBJDigits], a
     jr BJSplitDigitsLoop
 
-; Return the decimal tens and remainder.
 BJSplitDigitsDone:
 jr_029_7069:
     ret
 
-; Add payout chips one at a time; reaching $ff exits before decrementing the pending payout byte.
+; At the balance cap, return before subtracting the last chip from wBJPayout.
 PayBJChips:
-
-
 Jump_029_706a:
     ld a, [wBJPayout]
     cp $00
     jr z, BJPayNothing
 
-; Add and display one chip from the pending payout.
 BJPayNextChip:
 jr_029_7071:
     ld a, [wChips]
@@ -1394,7 +1290,7 @@ jr_029_7071:
     ld a, $08
     call WaitTicks
     ld a, [wChips]
-    cp $ff
+    cp ChipBalanceMax
     jr z, BJPayDelay
 
     ld a, [wBJPayout]
@@ -1402,15 +1298,12 @@ jr_029_7071:
     ld [wBJPayout], a
     jr nz, BJPayNextChip
 
-; Wait after the payout reaches zero or chips reach $ff.
 BJPayDelay:
 jr_029_7095:
     ld a, $28
     call WaitTicks
     ret
 
-
-; Display the chip total when the payout is zero.
 BJPayNothing:
 jr_029_709b:
     call ShowBJChips
@@ -1418,34 +1311,30 @@ jr_029_709b:
     call WaitTicks
     ret
 
-; Display the chip list text at its original regional coordinates and submit the map queue.
+; Reuse the inventory label for the chip balance.
 ShowBJChips:
-
-
 Call_029_70a4:
 Jump_029_70a4:
     ld a, $0b
     ld [wTextX], a
     ld a, $0c
     ld [wTextY], a
-    ld a, $04
+    ld a, C2ListNameChips
     ld [wListName], a
-    ld a, $06
+    ld a, C2ListMarkChips
     ld [wListMark], a
     call ShowListText
     call SubmitMapQueue
     ret
 
-; Fade out, load the blackjack table and its text/count, conditionally show chips, and fade in.
+; Show the chip balance only when there are enough cards and chips to start a round.
 LoadBJTable:
-
-
 Call_029_70bf:
     call FadeOut
     call LoadBJMap
-    ld a, $10
+    ld a, BJTextDealer
     call ShowBJText
-    ld a, $11
+    ld a, BJTextPlayer
     call ShowBJText
     call ShowBJLeft
     ld a, [wChips]
@@ -1453,26 +1342,23 @@ Call_029_70bf:
     jr z, BJTableFadeIn
 
     ld a, [wBJLeft]
-    cp $10
+    cp BJMinCardsForRound
     jr c, BJTableFadeIn
 
     call ShowBJChips
 
-; Fade in the prepared blackjack table.
 BJTableFadeIn:
 jr_029_70e3:
     call FadeIn
     ret
 
-; Display list text A plus twelve at the indexed coordinates while preserving BC and DE.
+; A selects both a coordinate pair and a Case II list entry. Preserve BC and DE.
 ShowBJText:
-
-
 Call_029_70e7:
     push de
     push bc
     push af
-    add $0c
+    add BJTextBase
     ld [wListMark], a
     pop af
     ld l, a
@@ -1490,10 +1376,8 @@ Call_029_70e7:
     pop de
     ret
 
-; Read the destination for the hand slot and the rectangle for the card, skip its prefix, and submit it.
+; The slot determines the map destination. The card ID selects a prefixed rectangle.
 DrawBJCard:
-
-
 Call_029_7109:
     ld a, [wBJSlot]
     ld l, a
@@ -1520,19 +1404,21 @@ Call_029_7109:
 
 ; --- bj_ui_tbl.asm ---
 
+; Top left of each card, in hand slot order.
 BJCardDests:
-    dw $9841 ; dealer slot 0
-    dw $9844 ; dealer slot 1
-    dw $9847 ; dealer slot 2
-    dw $984a ; dealer slot 3
-    dw $984d ; dealer slot 4
-    dw $9850 ; dealer slot 5
-    dw $98e1 ; player slot 6
-    dw $98e4 ; player slot 7
-    dw $98e7 ; player slot 8
-    dw $98ea ; player slot 9
-    dw $98ed ; player slot 10
-    dw $98f0 ; player slot 11
+    dw BJDealerMapStart
+    dw BJDealerMapStart + 1 * BJCardWidth
+    dw BJDealerMapStart + 2 * BJCardWidth
+    dw BJDealerMapStart + 3 * BJCardWidth
+    dw BJDealerMapStart + 4 * BJCardWidth
+    dw BJDealerMapStart + 5 * BJCardWidth
+
+    dw BJPlayerMapStart
+    dw BJPlayerMapStart + 1 * BJCardWidth
+    dw BJPlayerMapStart + 2 * BJCardWidth
+    dw BJPlayerMapStart + 3 * BJCardWidth
+    dw BJPlayerMapStart + 4 * BJCardWidth
+    dw BJPlayerMapStart + 5 * BJCardWidth
 
 BJTextCoords:
     db $00, $0d ; text $00: bet prompt
@@ -1549,14 +1435,14 @@ BJTextCoords:
     db $00, $0f ; text $0b: loss
     db $00, $0f ; text $0c: win
     db $00, $0d ; text $0d: reshuffle
-    db $00, $0f ; text $0e
+    db $00, $0f ; text $0e: unused in the US shuffle prompt
     db $00, $0d ; text $0f: no chips
-    db $00, $01 ; text $10: LoadBJTable first text
-    db $00, $06 ; text $11: LoadBJTable second text
+    db $00, $01 ; text $10: dealer label
+    db $00, $06 ; text $11: player label
     db $08, $00 ; text $12
     db $01, $01 ; text $13
     db $01, $01 ; text $14
-    db $0c, $0c ; text $15
+    db $0c, $0c ; text $15: chips label
 
 BJCardFaces:
     db $00 ; ID 0: empty slot

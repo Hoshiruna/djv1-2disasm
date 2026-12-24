@@ -2587,7 +2587,7 @@ jr_006_789e:
     ; End script.
     db $ff
 
-; Check flags $83, $82, and $84 before the exit, fare warning, or deferred-payment path.
+; At Peoria, warn once about an unpaid trip. On the next exit attempt, check the coins.
 C1BlueCabExit26:
 
 C1Loc5_3E:
@@ -2620,13 +2620,12 @@ jr_006_78b3:
     ; End script.
     db $ff
 
-; At most two coins allow deferred payment; otherwise branch to the cab arrest ending.
+; Defer payment only if Ace cannot afford the fare.
 C1BlueCabDeferFare:
 
 C1Loc5_3F:
-    ; Test Case I coins against limit.
-    db $4a, $02
-    ; Branch if result bit 0 is clear.
+    db $4a, C1CabCoinFare - 1
+    ; Leaving with enough coins to pay leads to arrest.
     db $05
     dw C1CabFareArrestEnd
     ; Show message 2.
@@ -3099,7 +3098,7 @@ C1Loc5_A0:
     ; End script.
     db $ff
 
-; Check flags $83, $82, and $84 before the Peoria exit, fare warning, or deferred-payment path.
+; At Peoria, warn once about an unpaid trip. On the next exit attempt, check the coins.
 C1YellowCabExit27:
 
 C1Loc5_4D:
@@ -3125,13 +3124,12 @@ C1Loc5_4D:
     ; End script.
     db $ff
 
-; At most two coins allow deferred payment; otherwise branch to the cab arrest ending.
+; Defer payment only if Ace cannot afford the fare.
 C1YellowCabDeferFare:
 
 C1Loc5_4E:
-    ; Test Case I coins against limit.
-    db $4a, $02
-    ; Branch if result bit 0 is clear.
+    db $4a, C1CabCoinFare - 1
+    ; Leaving with enough coins to pay leads to arrest.
     db $05
     dw C1CabFareArrestEnd
     ; Show message 2.
@@ -3146,7 +3144,7 @@ C1Loc5_4F:
     ; Show message 2.
     db $02, $d0 ; Message Text0DMessage50: YOU STAND AMONGST / THE RAMSHACKLE / BUILDINGS ON  / PEORIA ST.[END]
 
-; Clear flags $82, $83, and $84 after the Peoria exit.
+; Reset the trip, payment and warning flags without clearing either cab debt.
 C1CabClearFareFlags:
 
 C1Loc5_A1:

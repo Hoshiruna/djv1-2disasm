@@ -372,7 +372,7 @@ C1Loc0_05:
     ; End script.
     db $ff
 
-; Inspect the slot machine and retain the gated recovery of one coin.
+; After the initial pickup, the slot machine supplies a coin when Ace runs out.
 LookC1SlotMachine:
 
 C1Sc0_1B:
@@ -381,7 +381,7 @@ C1Sc0_1B:
     ; Branch if result bit 0 is clear.
     db $05
     dw C1SlotPlainView
-    ; Test Case I coins against limit.
+    ; Check whether Ace has any coins left.
     db $4a, $00
     ; Branch if result bit 0 is clear.
     db $05
@@ -393,14 +393,14 @@ C1Sc0_1B:
     ; Show message 2.
     db $02, $5f ; Message Text11Message5F: A COIN IS LEFT IN / THE SLOT MACHINE'SDISH![END]
     ; Set text name 1.
-    db $38, $01
+    db $38, C1SlotCoinRecovery
     ; Show message 2.
     db $02 ; Message Text11Message13: TAKE OUT / [NUM8_WRAM:38C5] COINS.[END]
 
 jr_006_468f:
     db $15
-    ; Add coins, find list value zero and refresh.
-    db $62, $01
+    ; Add the coin and refresh the inventory.
+    db $62, C1SlotCoinRecovery
     ; End script.
     db $ff
 

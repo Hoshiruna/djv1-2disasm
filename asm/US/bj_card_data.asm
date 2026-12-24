@@ -1,4 +1,6 @@
 
+; ID 0 draws the back. IDs 1..52 follow BJCardFaces in rank and suit order.
+; The final blank has a graphics pointer but no score entry.
 BJCardPtrs:
     dw BJCardBack
     dw BJCardAceDiamonds
@@ -55,11 +57,11 @@ BJCardPtrs:
     dw BJCardKingSpades
     dw BJCardBlank
 
+; DrawBJCard skips the $2f prefix. Each row stores tile IDs before attributes.
 ; Card-back rectangle for a zero-valued hand slot.
 BJCardBack:
 BJCard0:
-    db $2f ; prefix skipped by DrawBJCard
-    db $03, $04 ; width, height
+    db $2f, BJCardWidth, BJCardHeight
     db $00, $01, $02 ; row 0 tiles
     db $0d, $0d, $0d ; row 0 attributes
     db $03, $04, $05 ; row 1 tiles
@@ -73,8 +75,7 @@ jr_029_60eb:
 ; Ace of diamonds rectangle (card ID $01).
 BJCardAceDiamonds:
 BJCard1:
-    db $2f ; prefix skipped by DrawBJCard
-    db $03, $04 ; width, height
+    db $2f, BJCardWidth, BJCardHeight
     db $06, $07, $08 ; row 0 tiles
     db $09, $09, $09 ; row 0 attributes
     db $ac, $ad, $ae ; row 1 tiles
@@ -87,8 +88,7 @@ BJCard1:
 ; Ace of hearts rectangle (card ID $02).
 BJCardAceHearts:
 BJCard2:
-    db $2f ; prefix skipped by DrawBJCard
-    db $03, $04 ; width, height
+    db $2f, BJCardWidth, BJCardHeight
     db $06, $07, $08 ; row 0 tiles
     db $0b, $0b, $0b ; row 0 attributes
     db $7f, $80, $81 ; row 1 tiles
@@ -101,8 +101,7 @@ BJCard2:
 ; Ace of clubs rectangle (card ID $03).
 BJCardAceClubs:
 BJCard3:
-    db $2f ; prefix skipped by DrawBJCard
-    db $03, $04 ; width, height
+    db $2f, BJCardWidth, BJCardHeight
     db $06, $07, $08 ; row 0 tiles
     db $09, $09, $09 ; row 0 attributes
     db $5c, $5d, $5e ; row 1 tiles
@@ -115,8 +114,7 @@ BJCard3:
 ; Ace of spades rectangle (card ID $04).
 BJCardAceSpades:
 BJCard4:
-    db $2f ; prefix skipped by DrawBJCard
-    db $03, $04 ; width, height
+    db $2f, BJCardWidth, BJCardHeight
     db $06, $07, $08 ; row 0 tiles
     db $09, $09, $09 ; row 0 attributes
     db $09, $0a, $0b ; row 1 tiles
@@ -129,8 +127,7 @@ BJCard4:
 ; Two of diamonds rectangle (card ID $05).
 BJCardTwoDiamonds:
 BJCard5:
-    db $2f ; prefix skipped by DrawBJCard
-    db $03, $04 ; width, height
+    db $2f, BJCardWidth, BJCardHeight
     db $11, $af, $08 ; row 0 tiles
     db $0b, $0b, $0b ; row 0 attributes
     db $13, $b0, $15 ; row 1 tiles
@@ -143,8 +140,7 @@ BJCard5:
 ; Two of hearts rectangle (card ID $06).
 BJCardTwoHearts:
 BJCard6:
-    db $2f ; prefix skipped by DrawBJCard
-    db $03, $04 ; width, height
+    db $2f, BJCardWidth, BJCardHeight
     db $11, $82, $08 ; row 0 tiles
     db $0b, $0b, $0b ; row 0 attributes
     db $13, $7f, $15 ; row 1 tiles
@@ -157,8 +153,7 @@ BJCard6:
 ; Two of clubs rectangle (card ID $07).
 BJCardTwoClubs:
 BJCard7:
-    db $2f ; prefix skipped by DrawBJCard
-    db $03, $04 ; width, height
+    db $2f, BJCardWidth, BJCardHeight
     db $11, $62, $08 ; row 0 tiles
     db $09, $0a, $09 ; row 0 attributes
     db $13, $14, $15 ; row 1 tiles
@@ -171,8 +166,7 @@ BJCard7:
 ; Two of spades rectangle (card ID $08).
 BJCardTwoSpades:
 BJCard8:
-    db $2f ; prefix skipped by DrawBJCard
-    db $03, $04 ; width, height
+    db $2f, BJCardWidth, BJCardHeight
     db $11, $12, $08 ; row 0 tiles
     db $09, $09, $09 ; row 0 attributes
     db $13, $14, $15 ; row 1 tiles
@@ -185,8 +179,7 @@ BJCard8:
 ; Three of diamonds rectangle (card ID $09).
 BJCardThreeDiamonds:
 BJCard9:
-    db $2f ; prefix skipped by DrawBJCard
-    db $03, $04 ; width, height
+    db $2f, BJCardWidth, BJCardHeight
     db $17, $af, $08 ; row 0 tiles
     db $0b, $0b, $0b ; row 0 attributes
     db $13, $b1, $15 ; row 1 tiles
@@ -199,8 +192,7 @@ BJCard9:
 ; Three of hearts rectangle (card ID $0a).
 BJCardThreeHearts:
 BJCard10:
-    db $2f ; prefix skipped by DrawBJCard
-    db $03, $04 ; width, height
+    db $2f, BJCardWidth, BJCardHeight
     db $17, $82, $08 ; row 0 tiles
     db $0b, $0b, $0b ; row 0 attributes
     db $13, $83, $15 ; row 1 tiles
@@ -213,8 +205,7 @@ BJCard10:
 ; Three of clubs rectangle (card ID $0b).
 BJCardThreeClubs:
 BJCard11:
-    db $2f ; prefix skipped by DrawBJCard
-    db $03, $04 ; width, height
+    db $2f, BJCardWidth, BJCardHeight
     db $17, $62, $08 ; row 0 tiles
     db $09, $0a, $09 ; row 0 attributes
     db $13, $63, $15 ; row 1 tiles
@@ -227,8 +218,7 @@ BJCard11:
 ; Three of spades rectangle (card ID $0c).
 BJCardThreeSpades:
 BJCard12:
-    db $2f ; prefix skipped by DrawBJCard
-    db $03, $04 ; width, height
+    db $2f, BJCardWidth, BJCardHeight
     db $17, $12, $08 ; row 0 tiles
     db $09, $09, $09 ; row 0 attributes
     db $13, $18, $15 ; row 1 tiles
@@ -241,8 +231,7 @@ BJCard12:
 ; Four of diamonds rectangle (card ID $0d).
 BJCardFourDiamonds:
 BJCard13:
-    db $2f ; prefix skipped by DrawBJCard
-    db $03, $04 ; width, height
+    db $2f, BJCardWidth, BJCardHeight
     db $b2, $07, $b3 ; row 0 tiles
 jr_029_623e:
     db $0b, $09, $0b ; row 0 attributes
@@ -256,8 +245,7 @@ jr_029_623e:
 ; Four of hearts rectangle (card ID $0e).
 BJCardFourHearts:
 BJCard14:
-    db $2f ; prefix skipped by DrawBJCard
-    db $03, $04 ; width, height
+    db $2f, BJCardWidth, BJCardHeight
     db $85, $07, $86 ; row 0 tiles
     db $0b, $0b, $0b ; row 0 attributes
     db $13, $7f, $15 ; row 1 tiles
@@ -270,8 +258,7 @@ BJCard14:
 ; Four of clubs rectangle (card ID $0f).
 BJCardFourClubs:
 BJCard15:
-    db $2f ; prefix skipped by DrawBJCard
-    db $03, $04 ; width, height
+    db $2f, BJCardWidth, BJCardHeight
     db $64, $07, $65 ; row 0 tiles
     db $09, $09, $09 ; row 0 attributes
     db $1d, $7f, $1e ; row 1 tiles
@@ -284,9 +271,9 @@ BJCard15:
 ; Four of spades rectangle (card ID $10).
 BJCardFourSpades:
 BJCard16:
-    db $2f ; prefix skipped by DrawBJCard
+    db $2f
 jr_029_628a:
-    db $03, $04 ; width, height
+    db BJCardWidth, BJCardHeight
     db $1b, $07, $1c ; row 0 tiles
     db $09, $09, $09 ; row 0 attributes
     db $1d, $7f, $1e ; row 1 tiles
@@ -299,9 +286,9 @@ jr_029_628a:
 ; Five of diamonds rectangle (card ID $11).
 BJCardFiveDiamonds:
 BJCard17:
-    db $2f ; prefix skipped by DrawBJCard
+    db $2f
 jr_029_62a5:
-    db $03, $04 ; width, height
+    db BJCardWidth, BJCardHeight
     db $b8, $07, $b3 ; row 0 tiles
     db $0b, $09, $0b ; row 0 attributes
     db $b4, $24, $b5 ; row 1 tiles
@@ -314,8 +301,7 @@ jr_029_62a5:
 ; Five of hearts rectangle (card ID $12).
 BJCardFiveHearts:
 BJCard18:
-    db $2f ; prefix skipped by DrawBJCard
-    db $03, $04 ; width, height
+    db $2f, BJCardWidth, BJCardHeight
     db $89, $07, $86 ; row 0 tiles
     db $0b, $0b, $0b ; row 0 attributes
     db $13, $83, $15 ; row 1 tiles
@@ -328,8 +314,7 @@ BJCard18:
 ; Five of clubs rectangle (card ID $13).
 BJCardFiveClubs:
 BJCard19:
-    db $2f ; prefix skipped by DrawBJCard
-    db $03, $04 ; width, height
+    db $2f, BJCardWidth, BJCardHeight
     db $68, $07, $65 ; row 0 tiles
     db $09, $09, $09 ; row 0 attributes
     db $1d, $69, $1e ; row 1 tiles
@@ -342,9 +327,9 @@ BJCard19:
 ; Five of spades rectangle (card ID $14).
 BJCardFiveSpades:
 BJCard20:
-    db $2f ; prefix skipped by DrawBJCard
+    db $2f
 jr_029_62f6:
-    db $03, $04 ; width, height
+    db BJCardWidth, BJCardHeight
     db $23, $07, $1c ; row 0 tiles
     db $09, $09, $09 ; row 0 attributes
     db $1d, $24, $1e ; row 1 tiles
@@ -357,9 +342,9 @@ jr_029_62f6:
 ; Six of diamonds rectangle (card ID $15).
 BJCardSixDiamonds:
 BJCard21:
-    db $2f ; prefix skipped by DrawBJCard
+    db $2f
 jr_029_6311:
-    db $03, $04 ; width, height
+    db BJCardWidth, BJCardHeight
     db $ba, $07, $b3 ; row 0 tiles
     db $0b, $09, $0b ; row 0 attributes
     db $bb, $7f, $bc ; row 1 tiles
@@ -372,8 +357,7 @@ jr_029_6311:
 ; Six of hearts rectangle (card ID $16).
 BJCardSixHearts:
 BJCard22:
-    db $2f ; prefix skipped by DrawBJCard
-    db $03, $04 ; width, height
+    db $2f, BJCardWidth, BJCardHeight
     db $8b, $07, $86 ; row 0 tiles
     db $0b, $0b, $0b ; row 0 attributes
     db $8c, $7f, $8d ; row 1 tiles
@@ -386,8 +370,7 @@ BJCard22:
 ; Six of clubs rectangle (card ID $17).
 BJCardSixClubs:
 BJCard23:
-    db $2f ; prefix skipped by DrawBJCard
-    db $03, $04 ; width, height
+    db $2f, BJCardWidth, BJCardHeight
     db $6b, $07, $65 ; row 0 tiles
     db $09, $09, $09 ; row 0 attributes
     db $6c, $7f, $6d ; row 1 tiles
@@ -400,8 +383,7 @@ BJCard23:
 ; Six of spades rectangle (card ID $18).
 BJCardSixSpades:
 BJCard24:
-    db $2f ; prefix skipped by DrawBJCard
-    db $03, $04 ; width, height
+    db $2f, BJCardWidth, BJCardHeight
     db $27, $07, $1c ; row 0 tiles
     db $09, $09, $09 ; row 0 attributes
     db $28, $7f, $29 ; row 1 tiles
@@ -414,8 +396,7 @@ BJCard24:
 ; Seven of diamonds rectangle (card ID $19).
 BJCardSevenDiamonds:
 BJCard25:
-    db $2f ; prefix skipped by DrawBJCard
-    db $03, $04 ; width, height
+    db $2f, BJCardWidth, BJCardHeight
     db $be, $07, $b3 ; row 0 tiles
     db $0b, $09, $0b ; row 0 attributes
     db $bb, $bf, $bc ; row 1 tiles
@@ -428,8 +409,7 @@ BJCard25:
 ; Seven of hearts rectangle (card ID $1a).
 BJCardSevenHearts:
 BJCard26:
-    db $2f ; prefix skipped by DrawBJCard
-    db $03, $04 ; width, height
+    db $2f, BJCardWidth, BJCardHeight
     db $91, $07, $86 ; row 0 tiles
     db $0b, $09, $0b ; row 0 attributes
     db $8c, $92, $8d ; row 1 tiles
@@ -442,8 +422,7 @@ BJCard26:
 ; Seven of clubs rectangle (card ID $1b).
 BJCardSevenClubs:
 BJCard27:
-    db $2f ; prefix skipped by DrawBJCard
-    db $03, $04 ; width, height
+    db $2f, BJCardWidth, BJCardHeight
     db $6f, $07, $65 ; row 0 tiles
     db $09, $09, $09 ; row 0 attributes
     db $6c, $70, $6d ; row 1 tiles
@@ -456,8 +435,7 @@ BJCard27:
 ; Seven of spades rectangle (card ID $1c).
 BJCardSevenSpades:
 BJCard28:
-    db $2f ; prefix skipped by DrawBJCard
-    db $03, $04 ; width, height
+    db $2f, BJCardWidth, BJCardHeight
     db $2d, $07, $1c ; row 0 tiles
     db $09, $09, $09 ; row 0 attributes
     db $28, $2e, $29 ; row 1 tiles
@@ -470,8 +448,7 @@ BJCard28:
 ; Eight of diamonds rectangle (card ID $1d).
 BJCardEightDiamonds:
 BJCard29:
-    db $2f ; prefix skipped by DrawBJCard
-    db $03, $04 ; width, height
+    db $2f, BJCardWidth, BJCardHeight
 jr_029_63eb:
     db $c1, $01, $c2 ; row 0 tiles
     db $0b, $0c, $0b ; row 0 attributes
@@ -485,8 +462,7 @@ jr_029_63eb:
 ; Eight of hearts rectangle (card ID $1e).
 BJCardEightHearts:
 BJCard30:
-    db $2f ; prefix skipped by DrawBJCard
-    db $03, $04 ; width, height
+    db $2f, BJCardWidth, BJCardHeight
 jr_029_6406:
     db $94, $07, $86 ; row 0 tiles
     db $0b, $0b, $0b ; row 0 attributes
@@ -500,8 +476,7 @@ jr_029_6406:
 ; Eight of clubs rectangle (card ID $1f).
 BJCardEightClubs:
 BJCard31:
-    db $2f ; prefix skipped by DrawBJCard
-    db $03, $04 ; width, height
+    db $2f, BJCardWidth, BJCardHeight
     db $72, $07, $73 ; row 0 tiles
     db $09, $09, $0a ; row 0 attributes
     db $74, $7f, $75 ; row 1 tiles
@@ -514,8 +489,7 @@ BJCard31:
 ; Eight of spades rectangle (card ID $20).
 BJCardEightSpades:
 BJCard32:
-    db $2f ; prefix skipped by DrawBJCard
-    db $03, $04 ; width, height
+    db $2f, BJCardWidth, BJCardHeight
     db $30, $07, $31 ; row 0 tiles
     db $09, $09, $09 ; row 0 attributes
     db $32, $7f, $33 ; row 1 tiles
@@ -529,8 +503,7 @@ jr_029_6445:
 ; Nine of diamonds rectangle (card ID $21).
 BJCardNineDiamonds:
 BJCard33:
-    db $2f ; prefix skipped by DrawBJCard
-    db $03, $04 ; width, height
+    db $2f, BJCardWidth, BJCardHeight
     db $c7, $07, $c2 ; row 0 tiles
     db $0b, $09, $0b ; row 0 attributes
     db $c3, $24, $c4 ; row 1 tiles
@@ -543,8 +516,7 @@ BJCard33:
 ; Nine of hearts rectangle (card ID $22).
 BJCardNineHearts:
 BJCard34:
-    db $2f ; prefix skipped by DrawBJCard
-    db $03, $04 ; width, height
+    db $2f, BJCardWidth, BJCardHeight
     db $98, $07, $86 ; row 0 tiles
     db $0b, $09, $0b ; row 0 attributes
     db $95, $83, $96 ; row 1 tiles
@@ -557,8 +529,7 @@ BJCard34:
 ; Nine of clubs rectangle (card ID $23).
 BJCardNineClubs:
 BJCard35:
-    db $2f ; prefix skipped by DrawBJCard
-    db $03, $04 ; width, height
+    db $2f, BJCardWidth, BJCardHeight
     db $78, $07, $73 ; row 0 tiles
     db $09, $09, $0a ; row 0 attributes
     db $74, $69, $75 ; row 1 tiles
@@ -571,8 +542,7 @@ BJCard35:
 ; Nine of spades rectangle (card ID $24).
 BJCardNineSpades:
 BJCard36:
-    db $2f ; prefix skipped by DrawBJCard
-    db $03, $04 ; width, height
+    db $2f, BJCardWidth, BJCardHeight
     db $36, $07, $31 ; row 0 tiles
     db $09, $09, $09 ; row 0 attributes
     db $32, $24, $33 ; row 1 tiles
@@ -585,8 +555,7 @@ BJCard36:
 ; Ten of diamonds rectangle (card ID $25).
 BJCardTenDiamonds:
 BJCard37:
-    db $2f ; prefix skipped by DrawBJCard
-    db $03, $04 ; width, height
+    db $2f, BJCardWidth, BJCardHeight
     db $c9, $07, $c2 ; row 0 tiles
     db $0b, $09, $0b ; row 0 attributes
     db $c3, $bf, $c4 ; row 1 tiles
@@ -599,8 +568,7 @@ BJCard37:
 ; Ten of hearts rectangle (card ID $26).
 BJCardTenHearts:
 BJCard38:
-    db $2f ; prefix skipped by DrawBJCard
-    db $03, $04 ; width, height
+    db $2f, BJCardWidth, BJCardHeight
     db $9a, $07, $86 ; row 0 tiles
     db $0b, $0b, $0b ; row 0 attributes
     db $95, $92, $96 ; row 1 tiles
@@ -613,8 +581,7 @@ BJCard38:
 ; Ten of clubs rectangle (card ID $27).
 BJCardTenClubs:
 BJCard39:
-    db $2f ; prefix skipped by DrawBJCard
-    db $03, $04 ; width, height
+    db $2f, BJCardWidth, BJCardHeight
     db $38, $7a, $73 ; row 0 tiles
     db $09, $09, $0a ; row 0 attributes
     db $74, $3a, $75 ; row 1 tiles
@@ -627,8 +594,7 @@ BJCard39:
 ; Ten of spades rectangle (card ID $28).
 BJCardTenSpades:
 BJCard40:
-    db $2f ; prefix skipped by DrawBJCard
-    db $03, $04 ; width, height
+    db $2f, BJCardWidth, BJCardHeight
     db $38, $39, $31 ; row 0 tiles
     db $09, $09, $09 ; row 0 attributes
     db $32, $3a, $33 ; row 1 tiles
@@ -641,8 +607,7 @@ BJCard40:
 ; Jack of diamonds rectangle (card ID $29).
 BJCardJackDiamonds:
 BJCard41:
-    db $2f ; prefix skipped by DrawBJCard
-    db $03, $04 ; width, height
+    db $2f, BJCardWidth, BJCardHeight
     db $cb, $3d, $b3 ; row 0 tiles
     db $0b, $0b, $0b ; row 0 attributes
     db $cc, $3f, $cd ; row 1 tiles
@@ -655,8 +620,7 @@ BJCard41:
 ; Jack of hearts rectangle (card ID $2a).
 BJCardJackHearts:
 BJCard42:
-    db $2f ; prefix skipped by DrawBJCard
-    db $03, $04 ; width, height
+    db $2f, BJCardWidth, BJCardHeight
     db $9c, $3d, $86 ; row 0 tiles
     db $0b, $0b ; row 0 attributes
 jr_029_654f:
@@ -671,8 +635,7 @@ jr_029_654f:
 ; Jack of clubs rectangle (card ID $2b).
 BJCardJackClubs:
 BJCard43:
-    db $2f ; prefix skipped by DrawBJCard
-    db $03, $04 ; width, height
+    db $2f, BJCardWidth, BJCardHeight
     db $3c, $3d, $65 ; row 0 tiles
     db $09, $0a, $09 ; row 0 attributes
     db $3e, $3f, $40 ; row 1 tiles
@@ -687,8 +650,7 @@ jr_029_6575:
 ; Jack of spades rectangle (card ID $2c).
 BJCardJackSpades:
 BJCard44:
-    db $2f ; prefix skipped by DrawBJCard
-    db $03, $04 ; width, height
+    db $2f, BJCardWidth, BJCardHeight
     db $3c, $3d, $1c ; row 0 tiles
     db $09, $0a, $09 ; row 0 attributes
     db $3e, $3f, $40 ; row 1 tiles
@@ -701,8 +663,7 @@ BJCard44:
 ; Queen of diamonds rectangle (card ID $2d).
 BJCardQueenDiamonds:
 BJCard45:
-    db $2f ; prefix skipped by DrawBJCard
-    db $03, $04 ; width, height
+    db $2f, BJCardWidth, BJCardHeight
     db $d1, $47, $b3 ; row 0 tiles
     db $0b, $0b, $0b ; row 0 attributes
     db $a3, $49, $d2 ; row 1 tiles
@@ -715,8 +676,7 @@ BJCard45:
 ; Queen of hearts rectangle (card ID $2e).
 BJCardQueenHearts:
 BJCard46:
-    db $2f ; prefix skipped by DrawBJCard
-    db $03, $04 ; width, height
+    db $2f, BJCardWidth, BJCardHeight
     db $a2, $47, $86 ; row 0 tiles
     db $0b, $0b, $0b ; row 0 attributes
     db $a3, $49, $a4 ; row 1 tiles
@@ -729,8 +689,7 @@ BJCard46:
 ; Queen of clubs rectangle (card ID $2f).
 BJCardQueenClubs:
 BJCard47:
-    db $2f ; prefix skipped by DrawBJCard
-    db $03, $04 ; width, height
+    db $2f, BJCardWidth, BJCardHeight
     db $7b, $47, $65 ; row 0 tiles
     db $09, $0a, $09 ; row 0 attributes
     db $48, $49, $4a ; row 1 tiles
@@ -743,8 +702,7 @@ BJCard47:
 ; Queen of spades rectangle (card ID $30).
 BJCardQueenSpades:
 BJCard48:
-    db $2f ; prefix skipped by DrawBJCard
-    db $03, $04 ; width, height
+    db $2f, BJCardWidth, BJCardHeight
     db $46, $47, $1c ; row 0 tiles
     db $09, $0a, $09 ; row 0 attributes
     db $48, $49, $4a ; row 1 tiles
@@ -757,8 +715,7 @@ BJCard48:
 ; King of diamonds rectangle (card ID $31).
 BJCardKingDiamonds:
 BJCard49:
-    db $2f ; prefix skipped by DrawBJCard
-    db $03, $04 ; width, height
+    db $2f, BJCardWidth, BJCardHeight
     db $d5, $51, $52 ; row 0 tiles
     db $0b, $0b, $0b ; row 0 attributes
     db $d6, $54, $d7 ; row 1 tiles
@@ -771,8 +728,7 @@ BJCard49:
 ; King of hearts rectangle (card ID $32).
 BJCardKingHearts:
 BJCard50:
-    db $2f ; prefix skipped by DrawBJCard
-    db $03, $04 ; width, height
+    db $2f, BJCardWidth, BJCardHeight
     db $a8, $51, $52 ; row 0 tiles
     db $0b, $0b, $0b ; row 0 attributes
     db $a9, $54, $55 ; row 1 tiles
@@ -785,8 +741,7 @@ BJCard50:
 ; King of clubs rectangle (card ID $33).
 BJCardKingClubs:
 BJCard51:
-    db $2f ; prefix skipped by DrawBJCard
-    db $03, $04 ; width, height
+    db $2f, BJCardWidth, BJCardHeight
     db $7d, $51, $52 ; row 0 tiles
     db $09, $0a, $0a ; row 0 attributes
     db $53, $54, $55 ; row 1 tiles
@@ -799,8 +754,7 @@ BJCard51:
 ; King of spades rectangle (card ID $34).
 BJCardKingSpades:
 BJCard52:
-    db $2f ; prefix skipped by DrawBJCard
-    db $03, $04 ; width, height
+    db $2f, BJCardWidth, BJCardHeight
     db $50, $51, $52 ; row 0 tiles
     db $09, $0a, $0a ; row 0 attributes
     db $53, $54, $55 ; row 1 tiles
@@ -813,8 +767,7 @@ BJCard52:
 ; Blank card-sized rectangle; outside the playable random-card range.
 BJCardBlank:
 BJCard53:
-    db $2f ; prefix skipped by DrawBJCard
-    db $03, $04 ; width, height
+    db $2f, BJCardWidth, BJCardHeight
     db $7f, $7f, $7f ; row 0 tiles
     db $06, $06, $06 ; row 0 attributes
     db $7f, $7f, $7f ; row 1 tiles

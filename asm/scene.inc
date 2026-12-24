@@ -1616,6 +1616,66 @@ DEF BJLastHandSlot EQU $0b
 DEF BJHandSlotCount EQU $0c
 DEF BJPlayableCardLimit EQU $35
 
+; A hand occupies six consecutive slots. Card IDs start at 1.
+DEF BJHandSize EQU $06
+DEF BJMinCardsForRound EQU $10
+DEF BJUsedBitmapBytes EQU $07
+DEF BJUnusedCardBits EQU $0f
+
+; BJCardFaces stores the suit in the high nibble and points in the low nibble.
+DEF BJPointsMask EQU $0f
+DEF BJAcePoints EQU $0b
+DEF BJAceReduction EQU $0a
+DEF BJTenPoints EQU $0a
+DEF BJTargetScore EQU $15
+DEF BJDealerStandMin EQU $11
+
+; Compare scores as unsigned bytes. A natural beats a longer 21.
+DEF BJScoreBust EQU $00
+DEF BJScoreLong21 EQU $95
+DEF BJScoreNatural EQU $ff
+DEF BJScoreSpecialBit EQU $07
+DEF BJScoreDisplayMask EQU $7f
+
+; A biased deal aims one hand at 21 and uses DealBJBelow for the other.
+DEF BJBiasRandom EQU $00
+DEF BJBiasDealerNear21 EQU $01
+DEF BJBiasPlayerNear21 EQU $02
+DEF BJHighCash EQU $1000
+DEF BJHighChips EQU $c8
+DEF BJExitAfterHand EQU $ff
+
+; Settlement returns the wager on a tie. The win amount depends on the score.
+DEF BJMinBet EQU $01
+DEF BJMaxBet EQU $0a
+DEF BJResultTie EQU $00
+DEF BJResultLoss EQU $01
+DEF BJResultWin EQU $02
+
+; Card rectangles sit side by side in two rows on the background map.
+DEF BJDealerMapStart EQU $9841
+DEF BJPlayerMapStart EQU $98e1
+DEF BJCardWidth EQU $03
+DEF BJCardHeight EQU $04
+DEF BJCounterDigitBase EQU $80
+DEF BJCounterBlank EQU $7f
+
+; ShowBJText uses the same index for BJTextCoords and the text list starting at $0c.
+DEF BJTextBase EQU $0c
+DEF BJTextBetConfirmed EQU $01
+DEF BJTextHitOrStand EQU $02
+DEF BJTextPlayAgain EQU $03
+DEF BJTextLeave EQU $04
+DEF BJTextNaturalBase EQU $06
+DEF BJTextBustBase EQU $08
+DEF BJTextResultBase EQU $0a
+DEF BJTextShuffle EQU $0d
+DEF JpBJTextShuffleLine2 EQU $0e
+DEF BJTextNoChips EQU $0f
+DEF BJTextDealer EQU $10
+DEF BJTextPlayer EQU $11
+DEF BJTextChips EQU $15
+
 ; Case-dependent font/HUD and persistent base-object graphics banks.
 DEF C1FontHudRomBank EQU $33
 DEF C2FontHudRomBank EQU $2a
@@ -1976,6 +2036,21 @@ DEF wFxId              EQU $c8e9
 ; Case-one game loop exits when this marker is $ff.
 DEF wC1Exit           EQU $c5df
 
+; Case I slots check the balance after the stake has been deducted.
+DEF SlotForcedLossMinCoins EQU $46
+DEF SlotRollMask EQU $07
+DEF SlotWinRollMin EQU $06
+
+; The three reels share the same eight symbols and prize table.
+DEF SlotReelCount EQU $03
+DEF SlotSymbolMask EQU $07
+
+; Each update submits the visible reels, then waits before the next draw.
+DEF SlotSpinUpdates EQU $1d
+DEF SlotStopUpdates EQU $0a
+DEF SlotUpdateTicks EQU $05
+DEF SlotReelStopCue EQU $13
+
 ; Case-one slot prize and three final reel indices; shares general scratch.
 DEF wSlotPrize         EQU $c884
 DEF wSlotResult        EQU $c855
@@ -2086,6 +2161,11 @@ DEF wBJResult          EQU $c876
 
 ; Saved scene during blackjack; shares effect-scene scratch.
 DEF wBJSavedScene      EQU $c539
+
+; A chip costs $5, so the largest exchange still fits in the one-byte cost.
+DEF ChipExchangeLimit EQU $32
+DEF ChipBalanceMax EQU $ff
+DEF ChipRepeatTicks EQU $08
 
 ; Casino chip exchange quantity and its current maximum.
 DEF wChipCount         EQU $c5c3
@@ -2208,6 +2288,16 @@ DEF C2ListMarkBullets EQU $04
 DEF C2ListMarkCells EQU $05
 DEF C2ListMarkChips EQU $06
 DEF C2ListNumericNameCount EQU $05
+
+; Direct list selectors used outside ShowBJText.
+DEF C2ListMarkBJScore EQU $09
+DEF C2ListMarkBJBet EQU $1f
+DEF UsListMarkBJClear EQU $20
+DEF JpListMarkBJClear EQU $11
+DEF C2ListNameChips EQU $04
+
+; The cashier redraws the selected quantity independently of the chip balance.
+DEF C2ListMarkChipCount EQU $0a
 
 ; Case I display name IDs for the seven packed-list category groups.
 DEF C1ListNameBullet1 EQU $08
@@ -2416,6 +2506,15 @@ DEF wC1AmmoQty EQU $c560
 
 ; Case I initial coin pickup and its two displayed quantities.
 DEF C1CoinPickupAmount EQU $07
+
+; Coins shown and added when Ace finds change in the slot machine.
+DEF C1SlotCoinRecovery EQU $01
+
+; The bum charges two quarters for his tip.
+DEF C1BumHintCost EQU $02
+
+; Fare charged at either Case I cab coin slot.
+DEF C1CabCoinFare EQU $03
 
 ; Case I reserve-pickup amounts; the case quantity also seeds its text counter.
 DEF C1BulletPickupOne EQU $01
@@ -4939,6 +5038,9 @@ DEF C1BumHintHeard EQU $0091
 
 ; Case I object flag set after punching the armed woman; suppresses her random encounter.
 DEF C1ArmedLadyDown EQU $0092
+
+; Suppress the alley mugger encounter even when Ace has both a bill and coins.
+DEF C1AlleyMuggerBlocked EQU $0093
 
 ; Case I object flag set on the original fatal mugger paths.
 DEF C1MuggerFatalEncounter EQU $0095

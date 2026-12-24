@@ -9,7 +9,7 @@ C1Sc3_00:
     ; End script.
     db $ff
 
-; Take seven coins unless already taken, then set flag $8c.
+; Taking the initial coins enables the spare coin at the slot machine.
 TakeC1Coins:
 
 C1Sc3_01:
@@ -92,7 +92,7 @@ jr_006_5131:
     db $fe, $fe
     dw C1ItemNoHere
 
-; Spend one coin and run slot machine effect $00 on success.
+; Spend a coin to spin the reels.
 C1CoinSlot1:
 
 C1Loc3_1E:
@@ -145,7 +145,7 @@ C1Loc3_22:
     ; End script.
     db $ff
 
-; Use flag $28 to choose the newsboy's warning or the shared payment reply.
+; The newsboy repeats his warning if Ace has paid for the paper.
 C1CoinNewsBoy:
 
 C1Loc3_23:
@@ -196,7 +196,7 @@ C1Loc3_25:
     ; Not reached from the recovered action and branch entries.
     db $ff
 
-; Spend two coins for the bum's warning and set flag $91 on success.
+; Pay for the bum's tip and record that Ace has heard it.
 C1CoinBumHint:
 
 C1Loc3_26:
@@ -230,7 +230,7 @@ C1Loc3_27:
     ; End script.
     db $ff
 
-; Check flags $81/$a9 before accepting coins at the first cab's fare slot.
+; The blue cab accepts coins for a pending fare or an old debt.
 C1CoinCab1:
 
 C1Loc3_28:
@@ -249,12 +249,12 @@ C1Loc3_28:
     ; End script.
     db $ff
 
-; Spend three coins for cab one and clear flags $81/$a9 after payment.
+; Clear the blue cab debt and pending fare only after payment succeeds.
 PayC1Cab1Coins:
 
 C1Loc3_29:
     ; Spend Case I coins.
-    db $3c, $03
+    db $3c, C1CabCoinFare
     ; Branch if result bit 0 is clear.
     db $05
     dw C1NotEnoughCoins
@@ -267,7 +267,7 @@ C1Loc3_29:
     ; End script.
     db $ff
 
-; Check flags $a0/$a9 before accepting coins at the second cab's fare slot.
+; The yellow cab accepts coins for a pending fare or an old debt.
 C1CoinCab2:
 
 C1Loc3_2A:
@@ -286,12 +286,12 @@ C1Loc3_2A:
     ; End script.
     db $ff
 
-; Spend three coins for cab two and clear flags $a0/$a9 after payment.
+; Clear the yellow cab debt and pending fare only after payment succeeds.
 PayC1Cab2Coins:
 
 C1Loc3_2B:
     ; Spend Case I coins.
-    db $3c, $03
+    db $3c, C1CabCoinFare
     ; Branch if result bit 0 is clear.
     db $05
     dw C1NotEnoughCoins
@@ -5080,7 +5080,7 @@ C1Loc3_AD:
     ; End script.
     db $ff
 
-; Check flag $a9 before offering the bill at the first cab fare slot.
+; Check for a pending fare before offering the blue cab driver a bill.
 C1BillCab1:
 
 C1Loc3_AE:
@@ -5094,23 +5094,18 @@ C1Loc3_AE:
     ; End script.
     db $ff
 
-; With at most two coins choose the free-ride reply; otherwise report no change.
+; Both drivers waive the fare if Ace has too few coins to pay.
 C1BillCabCheck:
 
 C1Loc3_AF:
-    ; Test Case I coins against limit.
+    ; Opcode $4a uses inclusive limits. Each successful test skips the rest.
     db $4a, $00
-    ; Branch if result bit 0 is set.
     db $04
     dw C1BillCabFreeRide
-    ; Test Case I coins against limit.
     db $4a, $01
-    ; Branch if result bit 0 is set.
     db $04
     dw C1BillCabFreeRide
-    ; Test Case I coins against limit.
-    db $4a, $02
-    ; Branch if result bit 0 is set.
+    db $4a, C1CabCoinFare - 1
     db $04
     dw C1BillCabFreeRide
     ; Show message 0.
@@ -5118,7 +5113,7 @@ C1Loc3_AF:
     ; End script.
     db $ff
 
-; Show the free-ride reply, clear flags $81/$a9, and set $82.
+; Both cabs clear the pending fare and mark it paid. Only the blue debt flag is cleared.
 C1BillCabFreeRide:
 
 C1Loc3_B0:
@@ -5133,7 +5128,7 @@ C1Loc3_B0:
     ; End script.
     db $ff
 
-; Check flag $a9 before offering the bill at the second cab fare slot.
+; The yellow cab uses the same bill check as the blue cab.
 C1BillCab2:
 
 C1Loc3_B1:

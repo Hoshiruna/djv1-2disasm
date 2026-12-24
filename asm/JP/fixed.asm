@@ -403,9 +403,618 @@ jr_000_01d0:
     ei
     ret
 ; END MODULE video_wait.asm
-INCLUDE "map_tiles.asm"
-INCLUDE "map_queue.asm"
-INCLUDE "map_fill.asm"
+; BEGIN MODULE map_tiles.asm
+
+; Read a little-endian destination from HL, then queue the tile rectangle.
+QueueTileSpec:
+
+
+Call_000_01d4:
+    ld a, [hl+]
+    ld c, a
+    ld a, [hl+]
+    ld b, a
+
+; BC = destination; HL = width, height, row-major tiles. Preserve AF and DE.
+QueueTileRect:
+
+Call_000_01d8:
+Jump_000_01d8:
+    push af
+    push de
+    ld a, [hl+]
+    ldh [hMapWidth], a
+    ld a, [hl+]
+    ldh [hMapHeight], a
+
+Jump_000_01e0:
+; Locate the queue write position for a tile rectangle.
+QueueTileRectBuffer:
+jr_000_01e0:
+    ldh a, [hMapQueueLen]
+    add $a0
+    ld e, a
+    ld a, $00
+    adc $c0
+    ld d, a
+
+; Queue the next row of tile bytes.
+QueueTileRectNextRow:
+jr_000_01ea:
+    ldh a, [hMapWidth]
+    ldh [hMapRunLeft], a
+
+Jump_000_01ee:
+    call QueueTileRow
+    ldh a, [hMapHeight]
+    dec a
+    ldh [hMapHeight], a
+    cp $00
+    jr z, QueueTileRectFinish
+
+    ldh a, [hMapQueueLen]
+    cp MapQueueSubmitThreshold
+
+Jump_000_01fe:
+    jr c, QueueTileRectNextRow
+
+Call_000_0200:
+Jump_000_0200:
+    call SubmitMapQueue
+
+Jump_000_0203:
+    jr QueueTileRectBuffer
+
+; Submit a final full queue before returning.
+QueueTileRectFinish:
+jr_000_0205:
+    ldh a, [hMapQueueLen]
+
+Call_000_0207:
+    cp MapQueueSubmitThreshold
+
+Call_000_0209:
+    jr c, QueueTileRectDone
+
+    call SubmitMapQueue
+
+; Restore registers and return from tile rectangle queuing.
+QueueTileRectDone:
+jr_000_020e:
+    pop de
+    pop af
+    ret
+
+; Append destination high/low, width, and one tile row; advance BC by $20.
+QueueTileRow:
+
+
+Call_000_0211:
+    ld a, b
+    ld [de], a
+    inc de
+    ld a, c
+    ld [de], a
+    inc de
+
+Call_000_0217:
+    push bc
+    ldh a, [hMapQueueLen]
+    ld b, a
+    ldh a, [hMapWidth]
+    ld [de], a
+    inc de
+    add MapQueueEntryHeaderBytes
+    add b
+    ldh [hMapQueueLen], a
+    pop bc
+
+; Append the next source tile byte to the queue.
+QueueTileRowByte:
+jr_000_0225:
+    ld a, [hl+]
+    ld [de], a
+    inc de
+    ldh a, [hMapRunLeft]
+
+Jump_000_022a:
+    dec a
+    ldh [hMapRunLeft], a
+    cp $00
+    jr nz, QueueTileRowByte
+
+    ld a, $20
+    add c
+    ld c, a
+
+Jump_000_0235:
+    ld a, $00
+    adc b
+    ld b, a
+    ret
+
+; Read a little-endian destination from HL, then queue the constant tile fill.
+QueueFillSpec:
+
+
+Call_000_023a:
+Jump_000_023a:
+    ld a, [hl+]
+    ld c, a
+    ld a, [hl+]
+    ld b, a
+
+; BC = destination; HL = width, height, one fill tile. Preserve AF and DE.
+QueueFillRect:
+
+Call_000_023e:
+    push af
+
+Jump_000_023f:
+    push de
+
+Jump_000_0240:
+    ld a, [hl+]
+    ldh [hMapWidth], a
+    ld a, [hl+]
+    ldh [hMapHeight], a
+
+; Locate the queue write position for a constant tile fill.
+QueueFillRectBuffer:
+jr_000_0246:
+    ldh a, [hMapQueueLen]
+    add $a0
+
+Call_000_024a:
+    ld e, a
+
+Call_000_024b:
+    ld a, $00
+    adc $c0
+    ld d, a
+
+; Queue the next row of repeated tile bytes.
+QueueFillRectNextRow:
+jr_000_0250:
+    ldh a, [hMapWidth]
+    ldh [hMapRunLeft], a
+    call QueueFillRow
+    ldh a, [hMapHeight]
+    dec a
+    ldh [hMapHeight], a
+    cp $00
+    jr z, QueueFillRectFinish
+
+    ldh a, [hMapQueueLen]
+    cp MapQueueSubmitThreshold
+    jr c, QueueFillRectNextRow
+
+    call SubmitMapQueue
+    jr QueueFillRectBuffer
+
+; Submit a final full queue before returning.
+QueueFillRectFinish:
+jr_000_026b:
+    ldh a, [hMapQueueLen]
+    cp MapQueueSubmitThreshold
+    jr c, QueueFillRectDone
+
+    call SubmitMapQueue
+
+Jump_000_0274:
+; Restore registers and return from tile fill queuing.
+QueueFillRectDone:
+jr_000_0274:
+    pop de
+    pop af
+
+Jump_000_0276:
+    ret
+
+; Append destination high/low, width, and repeated [HL]; advance BC by $20.
+QueueFillRow:
+
+
+Call_000_0277:
+    ld a, b
+
+Jump_000_0278:
+    ld [de], a
+    inc de
+
+Jump_000_027a:
+    ld a, c
+    ld [de], a
+    inc de
+    push bc
+    ldh a, [hMapQueueLen]
+    ld b, a
+
+Jump_000_0281:
+    ldh a, [hMapWidth]
+    ld [de], a
+    inc de
+
+Call_000_0285:
+    add MapQueueEntryHeaderBytes
+    add b
+    ldh [hMapQueueLen], a
+    ld b, [hl]
+
+; Append one copy of the fill tile to the queue.
+QueueFillRowByte:
+jr_000_028b:
+    ld a, b
+    ld [de], a
+    inc de
+    ldh a, [hMapRunLeft]
+    dec a
+    ldh [hMapRunLeft], a
+    cp $00
+    jr nz, QueueFillRowByte
+
+    pop bc
+    ld a, $20
+    add c
+    ld c, a
+    ld a, $00
+    adc b
+    ld b, a
+    ret
+; END MODULE map_tiles.asm
+; BEGIN MODULE map_queue.asm
+
+
+; Read a little-endian destination from HL, then enter QueueMapRect.
+QueueMapSpec:
+    ld a, [hl+]
+    ld c, a
+    ld a, [hl+]
+    ld b, a
+
+; HL = width, height, interleaved tile/attribute rows; BC = VRAM destination.
+QueueMapRect:
+Call_000_02a5:
+    push af
+    push de
+    ld a, [hl+]
+    ldh [hMapWidth], a
+    ld a, [hl+]
+
+Call_000_02ab:
+    ldh [hMapHeight], a
+
+; Locate the current map queue write position.
+QueueMapRectBuffer:
+jr_000_02ad:
+    ldh a, [hMapQueueLen]
+    add $a0
+    ld e, a
+    ld a, $00
+    adc $c0
+    ld d, a
+
+; Queue tile and attribute bytes for the next map row.
+QueueMapRectNextRow:
+jr_000_02b7:
+    ldh a, [hMapWidth]
+
+Jump_000_02b9:
+    ldh [hMapRunLeft], a
+    call QueueMapRow
+    ldh a, [hMapHeight]
+
+Call_000_02c0:
+    sub $01
+
+Jump_000_02c2:
+    ldh [hMapHeight], a
+    cp $00
+    jr z, QueueMapRectFinish
+
+    ldh a, [hMapQueueLen]
+    cp MapQueueSubmitThreshold
+    jr c, QueueMapRectNextRow
+
+    call SubmitMapQueue
+    jr QueueMapRectBuffer
+
+; Submit a final full queue before returning.
+QueueMapRectFinish:
+jr_000_02d3:
+    ldh a, [hMapQueueLen]
+    cp MapQueueSubmitThreshold
+    jr c, QueueMapRectDone
+
+Jump_000_02d9:
+    call SubmitMapQueue
+
+; Restore registers and return from map rectangle queuing.
+QueueMapRectDone:
+jr_000_02dc:
+    pop de
+    pop af
+
+Jump_000_02de:
+    ret
+
+; Queue a tile row and its attribute row, then advance BC by $20.
+QueueMapRow:
+
+
+Call_000_02df:
+    call QueueMapAddr
+    call QueueTileLen
+    call QueueMapRun
+    ldh a, [hMapWidth]
+    ldh [hMapRunLeft], a
+    call QueueMapAddr
+    call QueueAttrLen
+    call QueueMapRun
+    ld a, $20
+    add c
+    ld c, a
+    ld a, $00
+    adc b
+
+Call_000_02fc:
+Jump_000_02fc:
+    ld b, a
+
+Jump_000_02fd:
+    ret
+
+; Append BC as destination high/low bytes at DE; advance DE by two.
+QueueMapAddr:
+
+
+Call_000_02fe:
+    ld a, b
+
+Call_000_02ff:
+Jump_000_02ff:
+    ld [de], a
+
+Call_000_0300:
+    inc de
+
+Jump_000_0301:
+    ld a, c
+    ld [de], a
+
+Jump_000_0303:
+    inc de
+    ret
+
+; Append the tile width and add width+3 to hMapQueueLen; preserve BC.
+QueueTileLen:
+
+
+Call_000_0305:
+    push bc
+    ldh a, [hMapQueueLen]
+    ld b, a
+    ldh a, [hMapWidth]
+    ld [de], a
+    inc de
+    add MapQueueEntryHeaderBytes
+    add b
+
+Call_000_0310:
+    ldh [hMapQueueLen], a
+    pop bc
+    ret
+
+; Append width with bit 6 set; add width+3 to the queue length; preserve BC.
+QueueAttrLen:
+
+
+Call_000_0314:
+    push bc
+    ldh a, [hMapQueueLen]
+    ld b, a
+    ldh a, [hMapWidth]
+    set MapQueueAttrBit, a
+    ld [de], a
+    ldh a, [hMapWidth]
+
+Call_000_031f:
+    inc de
+
+Jump_000_0320:
+    add MapQueueEntryHeaderBytes
+    add b
+    ldh [hMapQueueLen], a
+    pop bc
+    ret
+
+; Copy hMapRunLeft bytes from HL to DE, advancing both pointers.
+QueueMapRun:
+
+
+Call_000_0327:
+jr_000_0327:
+    ld a, [hl+]
+    ld [de], a
+    inc de
+    ldh a, [hMapRunLeft]
+    sub $01
+    ldh [hMapRunLeft], a
+
+Jump_000_0330:
+    cp $00
+    jr nz, QueueMapRun
+
+    ret
+; END MODULE map_queue.asm
+; BEGIN MODULE map_fill.asm
+
+; Read a little-endian destination from HL, then enter QueueMapFill.
+QueueFillMapSpec:
+
+
+
+    ld a, [hl+]
+    ld c, a
+    ld a, [hl+]
+    ld b, a
+
+; BC = destination; HL = width, height, tile, attribute. Preserve AF and DE.
+QueueMapFill:
+
+Call_000_0339:
+    push af
+    push de
+
+Jump_000_033b:
+    ld a, [hl+]
+
+Jump_000_033c:
+    ldh [hMapWidth], a
+    ld a, [hl+]
+    ldh [hMapHeight], a
+    ld a, [hl+]
+
+Call_000_0342:
+    ld [wFillTile], a
+    ld a, [hl+]
+    ld [wFillAttr], a
+
+; Locate the current map queue position for a fill row.
+QueueMapFillBuffer:
+jr_000_0349:
+    ldh a, [hMapQueueLen]
+    add $a0
+    ld e, a
+    ld a, $00
+    adc $c0
+    ld d, a
+
+; Queue the constant tile and attribute runs for one row.
+QueueMapFillNextRow:
+jr_000_0353:
+    ldh a, [hMapWidth]
+    ldh [hMapRunLeft], a
+    call QueueFillTile
+    ldh a, [hMapWidth]
+    ldh [hMapRunLeft], a
+    call QueueFillAttr
+    ldh a, [hMapHeight]
+
+Jump_000_0363:
+    dec a
+    ldh [hMapHeight], a
+    cp $00
+    jr z, QueueMapFillDone
+
+    ldh a, [hMapQueueLen]
+    cp MapQueueSubmitThreshold
+    jr c, QueueMapFillNextRow
+
+    call SubmitMapQueue
+    jr QueueMapFillBuffer
+
+; Submit a final full queue and restore registers.
+QueueMapFillDone:
+jr_000_0375:
+    ldh a, [hMapQueueLen]
+    cp MapQueueSubmitThreshold
+    call nc, SubmitMapQueue
+    pop de
+    pop af
+    ret
+
+; Append a constant tile row at BC; preserve BC and leave HL unchanged.
+QueueFillTile:
+
+
+Call_000_037f:
+    push bc
+    ld a, b
+    ld [de], a
+    inc de
+
+Jump_000_0383:
+    ld a, c
+    ld [de], a
+    inc de
+    ldh a, [hMapQueueLen]
+    ld b, a
+    ldh a, [hMapWidth]
+    ld [de], a
+    inc de
+    add MapQueueEntryHeaderBytes
+    add b
+    ldh [hMapQueueLen], a
+    ld a, [wFillTile]
+    ld b, a
+
+; Append one constant tile byte to the map queue.
+QueueFillTileByte:
+jr_000_0396:
+    ld a, b
+    ld [de], a
+    inc de
+    ldh a, [hMapRunLeft]
+    dec a
+    ldh [hMapRunLeft], a
+    cp $00
+    jr nz, QueueFillTileByte
+
+    pop bc
+    ret
+
+; Append a constant attribute row at BC, then advance BC by $20.
+QueueFillAttr:
+
+
+Call_000_03a4:
+    push bc
+    ld a, b
+    ld [de], a
+    inc de
+
+Call_000_03a8:
+    ld a, c
+    ld [de], a
+    inc de
+    ldh a, [hMapWidth]
+    ld b, a
+    or MapQueueAttrFlag
+    ld [de], a
+    inc de
+    ldh a, [hMapQueueLen]
+    add MapQueueEntryHeaderBytes
+    add b
+    ldh [hMapQueueLen], a
+    ld a, [wFillAttr]
+    ld b, a
+
+; Append one constant attribute byte to the map queue.
+QueueFillAttrByte:
+jr_000_03bd:
+    ld a, b
+    ld [de], a
+    inc de
+    ldh a, [hMapRunLeft]
+    dec a
+    ldh [hMapRunLeft], a
+    cp $00
+    jr nz, QueueFillAttrByte
+
+    pop bc
+    ld a, $20
+
+Jump_000_03cc:
+    add c
+
+Call_000_03cd:
+    ld c, a
+    ld a, $00
+    adc b
+    ld b, a
+    ret
+; END MODULE map_fill.asm
 ; BEGIN MODULE video_req.asm
 
 
@@ -587,12 +1196,877 @@ Call_000_045b:
     call ReadJoy
     jp PopRomBank
 ; END MODULE joy_call.asm
-INCLUDE "core.asm"
-INCLUDE "oam.asm"
-INCLUDE "gfx_read.asm"
-INCLUDE "gfx_decode.asm"
-INCLUDE "map_read.asm"
-INCLUDE "gfx_lz.asm"
+; BEGIN MODULE core.asm
+
+; Write zero to BC bytes at HL, advancing HL until the 16-bit counter reaches zero.
+ZeroBytes:
+
+
+Call_000_0461:
+jr_000_0461:
+    xor a
+    ld [hl+], a
+    dec bc
+    ld a, c
+    or b
+    jr nz, ZeroBytes
+
+    ret
+
+; Fill both background maps with tile $7f and attributes $00; leave VRAM bank 0 selected.
+ClearBgMaps:
+
+
+Call_000_0469:
+Jump_000_0469:
+    ld hl, $9fff
+    ld bc, $0800
+    ld d, $7f
+    call FillReverse
+    ld hl, $9fff
+    ld bc, $0800
+    ld d, $00
+    ld a, $01
+
+Jump_000_047e:
+    ldh [rVBK], a
+    call FillReverse
+    xor a
+    ldh [rVBK], a
+    ret
+
+; Write D to BC bytes descending from HL until the 16-bit counter reaches zero.
+FillReverse:
+
+
+Call_000_0487:
+jr_000_0487:
+    ld a, d
+    ld [hl-], a
+    dec bc
+    ld a, b
+    or c
+    jr nz, FillReverse
+
+    ret
+
+; Copy BC bytes from HL to DE, advancing both pointers until the counter reaches zero.
+CopyBytes:
+
+
+jr_000_048f:
+    ld a, [hl+]
+    ld [de], a
+    inc de
+    dec bc
+    ld a, b
+    or c
+
+Call_000_0495:
+    jr nz, CopyBytes
+
+    ret
+
+; Pop the RST return address as the inline word-table base; preserve DE.
+; Double A with carry into D, then jump to the indexed handler.
+; Its RET uses the CPU return address below the consumed table pointer.
+; Handler entry keeps A = (2 * input index) & $ff; BC and DE are preserved.
+DispatchTable:
+
+
+Jump_000_0498:
+    add a
+    pop hl
+    push de
+    ld e, a
+    ld d, $00
+    rl d
+
+Call_000_04a0:
+    add hl, de
+    ld e, [hl]
+    inc hl
+    ld d, [hl]
+    push de
+    pop hl
+    pop de
+    jp hl
+
+; Call WaitFrame three times using a saved eight-bit counter.
+Wait3Frames:
+
+
+    ld a, $03
+
+; Wait for the next of three frames.
+Wait3FramesNext:
+jr_000_04aa:
+    push af
+    call WaitFrame
+    pop af
+    dec a
+    jr nz, Wait3FramesNext
+
+    ret
+; END MODULE core.asm
+; BEGIN MODULE oam.asm
+; HL = count-prefixed sprite parts; append at the current OAM entry count.
+EmitSprite:
+
+
+Jump_000_04b3:
+    push bc
+    push de
+
+Jump_000_04b5:
+    ldh a, [hOamCount]
+    cp $28
+    jr z, EmitSpriteDone
+
+    ldh a, [hOamCount]
+    sla a
+    sla a
+    add $00
+
+Jump_000_04c3:
+    ld c, a
+
+Call_000_04c4:
+    ld a, $00
+    adc $c0
+    ld b, a
+    ldh a, [hSpriteY]
+    add $10
+    ld e, a
+
+Call_000_04ce:
+    ldh a, [hSpriteX]
+    add $08
+    ld d, a
+    ld a, [hl+]
+
+; Process the next count-prefixed sprite part.
+; Rejected parts can touch pending Y/X bytes without increasing hOamCount.
+EmitSpriteNextPart:
+jr_000_04d4:
+    ldh [hSpriteLeft], a
+    ld a, [hl+]
+    add e
+    ld [bc], a
+    cp $a8
+    jr nc, EmitSpriteSkipVertical
+
+    inc bc
+    ld a, [hl+]
+    add d
+
+Jump_000_04e0:
+    ld [bc], a
+    cp $b0
+    jr nc, EmitSpriteSkipCurrent
+
+    ld a, [hl]
+    cp $ff
+    jr z, EmitSpriteSkipCurrent
+
+    inc bc
+    ld a, [hl+]
+    ld [bc], a
+    inc bc
+    ld a, [hl+]
+    ld [bc], a
+    inc bc
+    ldh a, [hOamCount]
+    inc a
+    ldh [hOamCount], a
+    cp $28
+    jr z, EmitSpriteDone
+
+; Advance the sprite-part counter after drawing or skipping.
+EmitSpriteAdvancePart:
+jr_000_04fa:
+    ldh a, [hSpriteLeft]
+    dec a
+    jr nz, EmitSpriteNextPart
+
+Call_000_04ff:
+; Restore registers and return from sprite emission.
+EmitSpriteDone:
+jr_000_04ff:
+    pop de
+
+Call_000_0500:
+    pop bc
+
+Call_000_0501:
+    ret
+
+
+; Skip the remainder of a part outside the vertical display range.
+EmitSpriteSkipVertical:
+jr_000_0502:
+    inc hl
+    inc hl
+    inc hl
+
+Jump_000_0505:
+    jr EmitSpriteAdvancePart
+
+Jump_000_0507:
+; Skip the current part after a horizontal or tile check.
+EmitSpriteSkipCurrent:
+jr_000_0507:
+    inc hl
+    inc hl
+    dec bc
+    jr EmitSpriteAdvancePart
+; END MODULE oam.asm
+; BEGIN MODULE gfx_read.asm
+
+; Accept $00-$03, $0c/$0d and their bit-4 variants; preserve BC/DE.
+; Bit 4 does not affect decoding. Invalid formats retain the original self-jump.
+ReadGfx:
+
+Call_000_050c:
+    ld a, [hl]
+    and $ef
+    cp GfxFormatLzUnsigned
+    jr z, GfxReadAccepted
+
+    cp GfxFormatLzSigned
+    jr z, GfxReadAccepted
+
+    and $ec
+
+Jump_000_0519:
+    jr nz, GfxInvalidFormatLoop
+
+; Preserve registers and decode an accepted graphics format.
+GfxReadAccepted:
+jr_000_051b:
+    push bc
+    push de
+    call ReadGfxHead
+    pop de
+    pop bc
+    ret
+
+
+; Remain in the invalid-format branch.
+GfxInvalidFormatLoop:
+jr_000_0523:
+    jr GfxInvalidFormatLoop
+
+; Copy eight bytes through the original call-and-fall-through cascade.
+CopyGfx8:
+
+Call_000_0525:
+    call CopyGfx4
+
+; Copy four bytes through the original call-and-fall-through cascade.
+CopyGfx4:
+
+Call_000_0528:
+    call CopyGfx2
+
+; Copy two bytes from HL to BC and advance both pointers.
+CopyGfx2:
+
+Call_000_052b:
+    ld a, [hl+]
+    ld [bc], a
+    inc bc
+    ld a, [hl+]
+    ld [bc], a
+    inc bc
+    ret
+
+; Destination = $8000 + tile*16; bit 0 maps tile $00-$7f to $9000-$97f0.
+; Tiles $80-$ff stay at $8800-$8ff0. This path leaves VBK unchanged.
+ReadGfxHead:
+
+
+Call_000_0532:
+    ld a, [hl+]
+    ld e, a
+    ld a, [hl+]
+    swap a
+    ld b, a
+    and $f0
+    ld c, a
+    ld a, b
+    and $0f
+
+Call_000_053e:
+    or $80
+    ld b, a
+    bit 0, e
+    jr z, GfxReadSelectDecoder
+
+    ld a, b
+    cp $88
+    jr nc, GfxReadSelectDecoder
+
+Jump_000_054a:
+    or $10
+
+Call_000_054c:
+    ld b, a
+
+; Low nibble $0c/$0d selects LZ; otherwise bit 1 selects raw over planar RLE.
+GfxReadSelectDecoder:
+jr_000_054d:
+    ld a, e
+    and $0f
+    cp GfxFormatLzUnsigned
+
+Jump_000_0552:
+    jr z, DecodeLzTiles
+
+    cp GfxFormatLzSigned
+    jr z, DecodeLzTiles
+
+    bit 1, e
+    jr z, DecodeRleTiles
+
+    ld a, [hl+]
+    ld d, a
+
+; Copy D sixteen-byte tiles from HL to BC, retaining the original byte-count wrap.
+CopyGfxRun:
+
+Jump_000_055e:
+jr_000_055e:
+    call CopyGfx8
+    call CopyGfx8
+    dec d
+    jr nz, CopyGfxRun
+
+    ret
+; END MODULE gfx_read.asm
+; BEGIN MODULE gfx_decode.asm
+
+
+; HL = tile-count byte, BC = destination; decode count*16 LZ bytes.
+DecodeLzTiles:
+Jump_000_0568:
+jr_000_0568:
+    ld a, [hl+]
+    ld e, a
+    xor a
+    sla e
+    rla
+    sla e
+    rla
+    sla e
+    rla
+    sla e
+    rla
+    ld d, a
+    jp DecodeLz
+
+; Decode four bytes into one tile plane, advancing BC by two per byte.
+CopyRle4:
+
+
+Call_000_057b:
+    call CopyRle2
+
+; Decode two bytes through the original call-and-fall-through cascade.
+CopyRle2:
+
+Call_000_057e:
+    call CopyRle1
+
+; Decode one byte to BC and advance BC by two.
+CopyRle1:
+
+Call_000_0581:
+    call ReadRleByte
+    ld [bc], a
+    inc bc
+    inc bc
+    ret
+
+
+; HL = marker byte, BC = low-plane destination; decode both interleaved planes.
+; Reset active-run state for each resource; retain run state between its two planes.
+DecodeRleTiles:
+Jump_000_0588:
+jr_000_0588:
+    ld a, [hl+]
+    ldh [hRleMark], a
+    ld a, [hl+]
+    ld d, a
+    xor a
+    ldh [hRleFlags], a
+    push bc
+    push de
+    call DecodeRlePlane
+    pop de
+    pop bc
+    inc bc
+
+; Decode D tiles into one plane and retain run state for the next plane.
+DecodeRlePlane:
+
+Call_000_0598:
+jr_000_0598:
+    push de
+    ldh a, [hRleFlags]
+    ld d, a
+    ldh a, [hRleLeft]
+    ld e, a
+    call CopyRle4
+
+Jump_000_05a2:
+    call CopyRle4
+    ld a, d
+    ldh [hRleFlags], a
+    ld a, e
+    ldh [hRleLeft], a
+    pop de
+
+Call_000_05ac:
+    dec d
+    jr nz, DecodeRlePlane
+
+Call_000_05af:
+    ret
+
+; Return a literal or run byte; marker/value/count emits count+1 copies.
+ReadRleByte:
+
+
+Call_000_05b0:
+    bit 0, d
+    jr z, RleReadToken
+
+    xor a
+    cp e
+    jr z, RleEndRun
+
+    dec e
+    ldh a, [hRleValue]
+    ret
+
+
+; Clear the active-run flag after its remaining count reaches zero.
+RleEndRun:
+jr_000_05bc:
+    ld d, a
+
+; Compare the next source byte with the run marker.
+RleReadToken:
+jr_000_05bd:
+    ldh a, [hRleMark]
+    cp [hl]
+    jr z, RleStartRun
+
+    ld a, [hl+]
+
+Jump_000_05c3:
+    ret
+
+
+; Read the repeated value and remaining count after a marker.
+RleStartRun:
+jr_000_05c4:
+    inc hl
+    ld a, [hl+]
+    ldh [hRleValue], a
+    ld a, [hl+]
+    ld e, a
+    ldh a, [hRleValue]
+    inc d
+
+Jump_000_05cd:
+    ret
+; END MODULE gfx_decode.asm
+; BEGIN MODULE map_read.asm
+
+; Start at $9800 and dispatch the original single or paired map format.
+ReadBgMap:
+
+
+Call_000_05ce:
+    ld bc, _SCRN0
+    ld a, [hl+]
+    cp MapFormatRleSingle
+    jp z, ReadMapRle
+
+    cp $21
+    jr z, ReadMapRaw
+
+    cp MapFormatRlePair
+    jr z, ReadRlePair
+
+    cp MapFormatRawPair
+    jr z, ReadMapPair
+
+    cp $07
+    jr z, ReadMapRle
+
+    cp $08
+    jr z, ReadMapRaw
+
+; Remain in the original loop for an unrecognized map format byte.
+ReadMapUnknownFormat:
+jr_000_05eb:
+    jr ReadMapUnknownFormat
+
+; Copy raw tiles, restore dimensions, then copy attributes in VRAM bank 1.
+; The first pass uses the current VRAM bank; the second uses bank 1, then returns to bank 0.
+ReadMapPair:
+
+jr_000_05ed:
+    ld a, [hl+]
+    ldh [hReadWidth], a
+
+Call_000_05f0:
+    push af
+    ld a, [hl+]
+    ldh [hReadHeight], a
+    push af
+    call CopyMapRaw
+    pop af
+    ldh [hReadHeight], a
+    pop af
+    ldh [hReadWidth], a
+    ld bc, _SCRN0
+
+Jump_000_0601:
+    ld a, $01
+    ldh [rVBK], a
+    call CopyMapRaw
+    xor a
+    ldh [rVBK], a
+    ret
+
+; Read width and height before copying raw map rows.
+ReadMapRaw:
+
+
+jr_000_060c:
+    ld a, [hl+]
+    ldh [hReadWidth], a
+    ld a, [hl+]
+    ldh [hReadHeight], a
+
+; Copy width bytes per row and advance the row base by $20.
+CopyMapRaw:
+
+Call_000_0612:
+jr_000_0612:
+    push bc
+    ldh a, [hReadWidth]
+    ld e, a
+
+; Copy the next raw tile or attribute byte in the current row.
+CopyMapRawByte:
+jr_000_0616:
+    ld a, [hl+]
+    ld [bc], a
+    inc bc
+    dec e
+    jr nz, CopyMapRawByte
+
+    pop bc
+    ld a, $20
+
+Jump_000_061f:
+    add c
+
+Call_000_0620:
+    ld c, a
+    ld a, $00
+    adc b
+    ld b, a
+    ldh a, [hReadHeight]
+    dec a
+    ldh [hReadHeight], a
+    jr nz, CopyMapRaw
+
+    ret
+
+; Read one marker and continue RLE run state from tiles into attributes.
+; The first pass uses the current VRAM bank; the second uses bank 1, then returns to bank 0.
+ReadRlePair:
+
+
+jr_000_062d:
+    ld a, [hl+]
+    ldh [hReadWidth], a
+
+Call_000_0630:
+    push af
+    ld a, [hl+]
+    ldh [hReadHeight], a
+    push af
+    ld a, [hl+]
+    ldh [hRleMark], a
+    xor a
+    ld d, a
+    call CopyMapRle
+    pop af
+    ldh [hReadHeight], a
+
+Call_000_0640:
+    pop af
+    ldh [hReadWidth], a
+    ld bc, _SCRN0
+    ld a, $01
+    ldh [rVBK], a
+
+Call_000_064a:
+    call CopyMapRle
+    xor a
+    ldh [rVBK], a
+    ret
+
+; Read dimensions and marker, clear the run flag, then copy RLE map rows.
+ReadMapRle:
+
+
+Jump_000_0651:
+jr_000_0651:
+    ld a, [hl+]
+    ldh [hReadWidth], a
+    ld a, [hl+]
+    ldh [hReadHeight], a
+    ld a, [hl+]
+    ldh [hRleMark], a
+    xor a
+    ld d, a
+
+; Decode width bytes per row and retain DE run state across rows.
+CopyMapRle:
+
+Call_000_065c:
+jr_000_065c:
+    push bc
+    ldh a, [hReadWidth]
+    push af
+
+; Decode and write the next byte in the current RLE row.
+CopyMapRleByte:
+jr_000_0660:
+    call ReadRleByte
+    ld [bc], a
+    inc bc
+    ldh a, [hReadWidth]
+    dec a
+    ldh [hReadWidth], a
+    jr nz, CopyMapRleByte
+
+    pop af
+    ldh [hReadWidth], a
+    pop bc
+    ld a, c
+    add $20
+
+Call_000_0673:
+    ld c, a
+    ld a, b
+
+Call_000_0675:
+Jump_000_0675:
+    adc $00
+    ld b, a
+    ldh a, [hReadHeight]
+    dec a
+    ldh [hReadHeight], a
+    jr nz, CopyMapRle
+
+Call_000_067f:
+    ret
+; END MODULE map_read.asm
+; BEGIN MODULE gfx_lz.asm
+
+; Decode HL to BC until DE bytes have been written; retain the original reference arithmetic.
+DecodeLz:
+
+
+Jump_000_0680:
+    ld a, c
+    ldh [hLzDstLo], a
+    ld a, b
+    ldh [hLzDstHi], a
+    ld a, e
+    ldh [hLzLenLo], a
+    ld a, d
+    ldh [hLzLenHi], a
+    ld de, $0000
+
+Call_000_068f:
+    xor a
+    ldh [hLzBitsLo], a
+    ldh [hLzBitsHi], a
+
+; Advance the LZ flag bit and decode the next literal or reference.
+LzNextToken:
+
+Jump_000_0694:
+jr_000_0694:
+    ldh a, [hLzBitsLo]
+    ld c, a
+    ldh a, [hLzBitsHi]
+    ld b, a
+    srl b
+    rr c
+    ld a, c
+    ldh [hLzBitsLo], a
+    ld a, b
+    ldh [hLzBitsHi], a
+    bit 0, b
+    jr nz, LzCheckTokenBit
+
+    ld a, [hl+]
+    ldh [hLzBitsLo], a
+    ld c, a
+    ld a, $ff
+    ldh [hLzBitsHi], a
+
+; Use the low flag bit to choose a literal or a back-reference.
+LzCheckTokenBit:
+jr_000_06b0:
+    bit 0, c
+    jr z, LzReadReference
+
+    ld a, [hl+]
+    call PutLzByte
+    jr nz, LzNextToken
+
+    ret
+
+
+; Read the two-byte reference token and save the following source position.
+LzReadReference:
+jr_000_06bb:
+    ld a, [hl+]
+    ld c, a
+    ld a, [hl+]
+    push af
+    ld a, l
+    ldh [hLzSrcLo], a
+
+Jump_000_06c2:
+    ld a, h
+    ldh [hLzSrcHi], a
+    ld l, c
+    pop af
+    ld c, a
+    swap a
+    and $0f
+    ld h, a
+    ld a, d
+    and $f8
+    or h
+    ld h, a
+    ld a, d
+    cp h
+    jr z, LzCheckReferenceLow
+
+    jr nc, LzResolveReference
+
+    jr LzWrapReference
+
+; Compare the low reference offset with the current output offset.
+; Equality repeats this comparison without advancing the source or output.
+LzCheckReferenceLow:
+jr_000_06da:
+    ld a, e
+    cp l
+    jr z, LzCheckReferenceLow
+
+    jr nc, LzResolveReference
+
+; Subtract 400h from the reference offset before adding the destination base.
+LzWrapReference:
+jr_000_06e0:
+    push bc
+    ld bc, $fc00
+    add hl, bc
+    pop bc
+
+; Add the output base address and derive the reference copy length.
+LzResolveReference:
+jr_000_06e6:
+    push bc
+    ldh a, [hLzDstLo]
+    ld c, a
+    ldh a, [hLzDstHi]
+    ld b, a
+    add hl, bc
+    pop bc
+    ld a, c
+    and $0f
+    inc a
+    inc a
+    inc a
+    ld c, a
+    ld b, $00
+
+; Copy the next byte from the resolved reference.
+LzCopyReferenceByte:
+jr_000_06f8:
+    ld a, [hl+]
+    call PutLzByte
+
+Jump_000_06fc:
+    ret z
+
+    inc b
+    ld a, c
+    cp b
+
+Jump_000_0700:
+    jr nz, LzCopyReferenceByte
+
+    ldh a, [hLzSrcLo]
+    ld l, a
+    ldh a, [hLzSrcHi]
+    ld h, a
+    jp LzNextToken
+
+
+    ret
+
+; Write A at saved destination plus DE, advance DE, and return Z only at the saved length.
+PutLzByte:
+
+
+Call_000_070c:
+    push hl
+    push af
+    ldh a, [hLzDstLo]
+    ld l, a
+    ldh a, [hLzDstHi]
+    ld h, a
+
+Jump_000_0714:
+    add hl, de
+    pop af
+    ld [hl], a
+
+Jump_000_0717:
+    inc de
+    ldh a, [hLzLenHi]
+    cp d
+
+Jump_000_071b:
+    jr nz, PutLzByteDone
+
+    ldh a, [hLzLenLo]
+    cp e
+
+Call_000_0720:
+; Restore HL and return after testing the output byte count.
+PutLzByteDone:
+jr_000_0720:
+    pop hl
+    ret
+; END MODULE gfx_lz.asm
 ; BEGIN MODULE timer_call.asm
 
 ; Set video request bit 4 and wait for VBlank to start the timer interrupt.
@@ -788,7 +2262,158 @@ Call_000_07b5:
     ld [rRAMG], a
     ret
 ; END MODULE rom_bank.asm
-INCLUDE "audio_call.asm"
+; BEGIN MODULE audio_call.asm
+
+; Skip disabled audio or mark a deferred tick while busy; otherwise run the engine in WRAM bank 7.
+TickAudio:
+
+
+Call_000_07ba:
+    ld hl, wFrameFlags
+    ld a, [hl]
+    bit 0, a
+    ret z
+
+    bit 5, a
+
+Jump_000_07c3:
+    jr z, TickAudioRunEngine
+
+    set 7, [hl]
+    ret
+
+
+; Run the audio update with its ROM bank selected and WRAM bank seven active.
+TickAudioRunEngine:
+jr_000_07c8:
+    ld a, [wAudioBank]
+    ld [rROMB0], a
+    ldh a, [rSVBK]
+    push af
+    ld a, $07
+    ldh [rSVBK], a
+    call UpdateAudio
+    pop af
+    ldh [rSVBK], a
+    ld hl, wFrameFlags
+    set 0, [hl]
+
+Jump_000_07e0:
+    ret
+
+; Initialize the selected audio ROM bank with WRAM bank 7, then restore both banks.
+InitAudio:
+
+
+Call_000_07e1:
+    ld a, [wAudioBank]
+    ld [rROMB0], a
+    ldh a, [rSVBK]
+    push af
+    ld a, $07
+    ldh [rSVBK], a
+    call ResetAudio
+    pop af
+    ldh [rSVBK], a
+    ldh a, [hRomBank]
+    ld [rROMB0], a
+    ret
+
+; Read the retained audio ID and compare it with zero; preserve BC and restore the WRAM bank.
+ReadAudioId:
+
+
+    push bc
+    ldh a, [rSVBK]
+    push af
+    ld a, $07
+
+Call_000_0800:
+Jump_000_0800:
+    ldh [rSVBK], a
+    ld a, [wAudioId]
+    ld b, a
+    pop af
+    ldh [rSVBK], a
+    ld a, b
+    pop bc
+    cp $00
+    ret
+
+; Submit audio ID A under the busy flag, preserve BC/HL/DE, then wait for a frame.
+PlayAudio:
+
+
+Call_000_080e:
+Jump_000_080e:
+    push bc
+    push hl
+    push de
+    ld b, a
+    ld a, [wFrameFlags]
+    or $20
+    ld [wFrameFlags], a
+    call RunAudioCmd
+    pop de
+    pop hl
+
+Jump_000_081f:
+    pop bc
+    call WaitFrame
+    ret
+
+; Submit audio ID A but restore the retained ID afterward; preserve BC/HL/DE without a frame wait.
+PlayAudioKeep:
+
+
+    push bc
+    push hl
+    push de
+    ld b, a
+    ld a, [wFrameFlags]
+    or $20
+    ld [wFrameFlags], a
+    ld a, [wAudioId]
+    push af
+    call RunAudioCmd
+    pop af
+    ld [wAudioId], a
+    pop de
+
+Jump_000_083c:
+    pop hl
+
+Jump_000_083d:
+    pop bc
+    ret
+
+; Submit B through wAudioReq in WRAM bank 7, restore the ROM bank, clear busy, then restore WRAM.
+RunAudioCmd:
+
+
+Call_000_083f:
+Jump_000_083f:
+    ldh a, [rSVBK]
+    push af
+    ld a, $07
+
+Jump_000_0844:
+    ldh [rSVBK], a
+    ld a, b
+    ld [wAudioReq], a
+    ld a, [wAudioBank]
+    call PushRomBank
+
+Jump_000_0850:
+    call SelectAudio
+    call PopRomBank
+    ld a, [wFrameFlags]
+    and $df
+    ld [wFrameFlags], a
+    pop af
+    ldh [rSVBK], a
+    ret
+; END MODULE audio_call.asm
 INCLUDE "main.asm"
 ; BEGIN MODULE card_gfx.asm
 
@@ -886,7 +2511,184 @@ Call_000_0b99:
     ret
 ; END MODULE rng_call.asm
 INCLUDE "scene.asm"
-INCLUDE "scene_draw.asm"
+; BEGIN MODULE scene_draw.asm
+
+; Draw through row masks; wSceneBlank selects blank cells.
+DrawSceneMap:
+Call_000_0d7c:
+    ld a, [wCaseId]
+    cp $00
+    jr nz, SceneDrawCase2Cue
+
+    ld a, $27
+    jr SceneDrawInitSteps
+
+; Select audio cue 1D for Case II scene drawing.
+SceneDrawCase2Cue:
+jr_000_0d87:
+    ld a, $1d
+
+; Play the selected cue and load the effect step count.
+SceneDrawInitSteps:
+jr_000_0d89:
+    call PlayAudio
+    call ReadSceneMap
+    push bc
+    push hl
+    ld bc, SceneFxSteps
+    ld a, [wSceneFx]
+    ld l, a
+    ld h, $00
+    add hl, bc
+    ld a, [hl]
+    ld [wDrawSteps], a
+    pop hl
+    pop bc
+    xor a
+    ld [wDrawStep], a
+
+; Reset the row index at the start of an effect step.
+SceneDrawNextStep:
+jr_000_0da5:
+    xor a
+    ld [wDrawRow], a
+
+; Read the effect mask for the current row.
+SceneDrawNextRow:
+jr_000_0da9:
+    push af
+    ld a, $01
+    call PushRomBank
+    pop af
+
+Call_000_0db0:
+Jump_000_0db0:
+    call ReadSceneMask
+    call PopRomBank
+    ld de, $0000
+
+; Shift out the next of fourteen row-mask bits.
+SceneDrawNextColumn:
+jr_000_0db9:
+    ; Consume bits 0 through 13 as columns from left to right.
+    ld hl, wDrawMask+1
+    srl [hl]
+    dec hl
+    rr [hl]
+    jr nc, SceneDrawAdvanceColumn
+
+    push de
+    call DrawSceneCell
+    pop de
+
+; Advance the column, row, or effect step after the mask bit.
+SceneDrawAdvanceColumn:
+jr_000_0dc8:
+    inc e
+    ld a, e
+    cp $0e
+    jr nz, SceneDrawNextColumn
+
+Call_000_0dce:
+    ld a, [wDrawRow]
+    inc a
+    ld [wDrawRow], a
+    cp $0e
+    jr nz, SceneDrawNextRow
+
+    call SubmitMapQueue
+    call WaitFrame
+    ld a, [wDrawStep]
+    inc a
+    ld [wDrawStep], a
+    ld hl, wDrawSteps
+
+Call_000_0de9:
+Jump_000_0de9:
+    cp [hl]
+
+Call_000_0dea:
+    jr nz, SceneDrawNextStep
+
+    ret
+
+SceneFxSteps:
+    db $07, $07, $07, $07, $07, $07, $06
+
+; DE = column; stage and queue one cell from wDrawRow.
+DrawSceneCell:
+    ld a, $01
+    ld [wCellRect], a
+    ld [wCellRect+1], a
+    call StageSceneCell
+    call SceneCellAddr
+    ld hl, wCellRect
+    call QueueMapRect
+    ret
+
+
+; Stage the map cell, or tile $ff and attribute $07 during the blank pass.
+StageSceneCell:
+Call_000_0e09:
+    ld a, [wSceneBlank]
+    cp $00
+    jr z, StageSceneMapCell
+
+    ld a, $ff
+    ld [wCellTile], a
+    ld a, $07
+    ld [wCellAttr], a
+    ret
+
+
+; Read a tile and attribute from the selected scene map cell.
+StageSceneMapCell:
+jr_000_0e1b:
+    ld a, [wDrawRow]
+    add a
+
+Jump_000_0e1f:
+    ld l, a
+    add a
+    add a
+    add a
+    sub l
+    ld l, a
+    ld h, $00
+    add hl, hl
+    add hl, de
+    ld a, [wMapPtr]
+    ld c, a
+    ld a, [wMapPtr+1]
+    ld b, a
+    add hl, bc
+    ld a, [hl]
+    ld [wCellTile], a
+    ld bc, $000e
+    add hl, bc
+    ld a, [hl]
+    ld [wCellAttr], a
+    ret
+
+
+; Return BC = $9800 + row*32 + column.
+SceneCellAddr:
+Call_000_0e3f:
+    ld a, [wDrawRow]
+    ld l, a
+    ld h, $00
+    add hl, hl
+    add hl, hl
+    add hl, hl
+    add hl, hl
+    add hl, hl
+    add hl, de
+    ld bc, _SCRN0
+    add hl, bc
+    ld c, l
+    ld b, h
+    ret
+; END MODULE scene_draw.asm
 ; BEGIN MODULE scene_pal_clear.asm
 
 ; Zero the first seven background palettes, request their transfer, and wait one frame.
@@ -1030,7 +2832,150 @@ jr_000_0ecc:
     ld [wStateResult], a
     ret
 ; END MODULE cursor_hit.asm
-INCLUDE "obj_list.asm"
+; BEGIN MODULE obj_list.asm
+; Scan seven-byte room records and build the terminated X/Y/object list.
+BuildObjList:
+
+
+Call_000_0ed5:
+    ld a, [wCaseId]
+    cp $00
+    jr nz, ObjListUseCase2Refs
+
+    ld a, $05
+    ld de, C1EntryRefs
+
+Jump_000_0ee1:
+    jr ObjListReadRoomPtr
+
+; Use the Case II room-object pointer table.
+ObjListUseCase2Refs:
+jr_000_0ee3:
+    ld a, $05
+    ld de, Case2RoomObjects
+
+; Resolve the current room to its seven-byte object records.
+ObjListReadRoomPtr:
+jr_000_0ee8:
+    call PushRomBank
+    ld a, [wRoomId]
+    ld l, a
+
+Call_000_0eef:
+    ld h, $00
+    add hl, hl
+    add hl, de
+    ld a, [hl+]
+
+Jump_000_0ef4:
+    ld [wRoomObjPtr], a
+
+Jump_000_0ef7:
+    ld a, [hl]
+    ld [wRoomObjPtr+1], a
+    ld hl, wObjList
+    ld a, l
+
+Call_000_0eff:
+    ld [wObjListPtr], a
+    ld a, h
+
+Jump_000_0f03:
+    ld [wObjListPtr+1], a
+
+; Read the next room-object record or append the end marker.
+ObjListScanRecord:
+jr_000_0f06:
+    ld a, [wRoomObjPtr]
+    ld l, a
+    ld a, [wRoomObjPtr+1]
+    ld h, a
+    ld a, [hl]
+
+Jump_000_0f0f:
+    cp $ff
+
+Call_000_0f11:
+Jump_000_0f11:
+    jr nz, ObjListCheckRule
+
+    push af
+    ld a, [wObjListPtr]
+    ld l, a
+    ld a, [wObjListPtr+1]
+    ld h, a
+    pop af
+    ld [hl], a
+    jp PopRomBank
+
+
+; Read the rule byte from a nonterminal room-object record.
+ObjListCheckRule:
+jr_000_0f21:
+    ld bc, $0004
+    add hl, bc
+    ld a, [hl]
+    bit 7, a
+    jr nz, ObjListApplyRule
+
+    call NextRoomObj
+    jr ObjListScanRecord
+
+; Run the object rule and attempt to add its drawable object.
+ObjListApplyRule:
+jr_000_0f2f:
+    ld [wObjRule], a
+    inc hl
+    inc hl
+    ld a, [hl]
+    ld [wDrawObj], a
+    push af
+    ld a, $02
+    call PushRomBank
+    pop af
+
+Jump_000_0f3f:
+    call C1ObjRule
+    call PopRomBank
+    push af
+
+Jump_000_0f46:
+    ld a, $02
+    call PushRomBank
+    pop af
+    call AddRoomObj
+    call PopRomBank
+
+; Advance to the next room-object record.
+ObjListNextRecord:
+jr_000_0f52:
+    call NextRoomObj
+
+Call_000_0f55:
+    jr ObjListScanRecord
+; Unwind the rule call and restore the room bank, then advance the room record.
+SkipRoomObj:
+
+Jump_000_0f57:
+    call PopRomBank
+    pop af
+    jr ObjListNextRecord
+; Advance the room-object record pointer by seven bytes.
+NextRoomObj:
+
+Call_000_0f5d:
+    ld a, [wRoomObjPtr]
+    ld l, a
+    ld a, [wRoomObjPtr+1]
+    ld h, a
+    ld bc, $0007
+    add hl, bc
+    ld a, l
+    ld [wRoomObjPtr], a
+    ld a, h
+    ld [wRoomObjPtr+1], a
+    ret
+; END MODULE obj_list.asm
 INCLUDE "text_select.asm"
 ; BEGIN MODULE msg_returns.asm
 
@@ -1063,7 +3008,26 @@ SpareMsgReturn:
 ; END MODULE msg_returns.asm
 INCLUDE "text_engine.asm"
 INCLUDE "text_ascii.asm"
-INCLUDE "text_byte.asm"
+; BEGIN MODULE text_byte.asm
+
+; Read one byte through the text pointer, advance it, and return the saved byte.
+ReadTextByte:
+
+
+Call_000_1886:
+    ld a, [wTextPtr]
+    ld l, a
+    ld a, [wTextPtr+1]
+    ld h, a
+    ld a, [hl+]
+    ld [wTextByte], a
+    ld a, l
+    ld [wTextPtr], a
+    ld a, h
+    ld [wTextPtr+1], a
+    ld a, [wTextByte]
+    ret
+; END MODULE text_byte.asm
 INCLUDE "room_item.asm"
 ; BEGIN MODULE cursor_call.asm
 
@@ -1083,9 +3047,362 @@ DrawRoomCursor:
     pop hl
     ret
 ; END MODULE cursor_call.asm
-INCLUDE "obj_draw.asm"
-INCLUDE "scene_pal.asm"
-INCLUDE "ui_pal.asm"
+; BEGIN MODULE obj_draw.asm
+; Preserve HL, BC, and DE while drawing the current room-object list.
+DrawRoomObjs:
+
+
+Call_000_19c5:
+    push hl
+    push bc
+    push de
+    push af
+    ld a, $02
+    call PushRomBank
+    pop af
+    call RenderObjList
+    call PopRomBank
+    pop de
+    pop bc
+    pop hl
+    ret
+
+; Preserve HL, BC, and DE while drawing the cursor, then the room-object list.
+DrawCursorObjs:
+
+
+Call_000_19d9:
+    push hl
+    push bc
+    push de
+    push af
+    ld a, $01
+    call PushRomBank
+    pop af
+    call DrawCursor
+
+Jump_000_19e6:
+    call PopRomBank
+    push af
+    ld a, $02
+    call PushRomBank
+    pop af
+    call RenderObjList
+    call PopRomBank
+    pop de
+    pop bc
+    pop hl
+    ret
+
+; Skip sprite ID $ff; otherwise call bank-two DrawUiSprite with the original A, preserving HL, BC, and DE.
+DrawUiObj:
+
+
+Call_000_19fa:
+    cp $ff
+    ret z
+
+    push hl
+    push bc
+
+Call_000_19ff:
+Jump_000_19ff:
+    push de
+
+Jump_000_1a00:
+    push af
+
+Jump_000_1a01:
+    ld a, $02
+    call PushRomBank
+    pop af
+    call DrawUiSprite
+    call PopRomBank
+    pop de
+    pop bc
+    pop hl
+    ret
+; A = sprite ID; skip $ff and call the case-specific sprite writer in bank 2.
+DrawSprite:
+
+
+Call_000_1a11:
+Jump_000_1a11:
+    cp $ff
+    ret z
+
+    push hl
+    push bc
+    push de
+    push af
+    ld a, $02
+    call PushRomBank
+    pop af
+    call DrawCaseSprite
+    call PopRomBank
+    pop de
+    pop bc
+    pop hl
+    ret
+; A = object ID; draw its first animation frame through bank 2.
+DrawObjSprite:
+
+
+Call_000_1a28:
+    cp $ff
+    ret z
+
+    push hl
+    push bc
+    push de
+    push af
+    ld a, $02
+    call PushRomBank
+    pop af
+    call DrawObjFrame
+    call PopRomBank
+    pop de
+    pop bc
+    pop hl
+    ret
+; END MODULE obj_draw.asm
+; BEGIN MODULE scene_pal.asm
+
+; A = palette ID; copy BG and object sets into the next-palette buffers.
+StagePals:
+Call_000_1a3f:
+    push af
+    call StageBgPal
+    pop af
+    call StageObjPal
+    ret
+
+; A = palette ID; copy 64 bytes to wBgPalNext.
+StageBgPal:
+Call_000_1a48:
+    push hl
+    push bc
+    push de
+    push af
+    ld a, [wCaseId]
+    ld l, a
+    ld h, $00
+    ld bc, BgPalBanks
+    add hl, bc
+    ld a, [hl]
+    call PushRomBank
+    ld a, [wCaseId]
+    ld l, a
+    ld h, $00
+    add hl, hl
+    ld bc, BgPalTables
+    add hl, bc
+    ld c, [hl]
+    inc hl
+    ld b, [hl]
+    pop af
+    ld l, a
+    ld h, $00
+    add hl, hl
+    add hl, bc
+    ld c, [hl]
+    inc hl
+    ld b, [hl]
+    ld d, $40
+    ld hl, wBgPalNext
+
+; Copy the next background-palette byte into staging.
+StageBgPalNextByte:
+jr_000_1a76:
+    ld a, [bc]
+    ld [hl+], a
+    inc bc
+    dec d
+    jr nz, StageBgPalNextByte
+
+    call PopRomBank
+    pop de
+    pop bc
+    pop hl
+    ret
+
+; A = palette ID; copy 64 bytes to wObjPalNext.
+StageObjPal:
+Call_000_1a83:
+    push hl
+    push bc
+    push de
+    push af
+    ld a, [wCaseId]
+    ld l, a
+    ld h, $00
+    ld bc, ObjPalBanks
+    add hl, bc
+    ld a, [hl]
+    call PushRomBank
+    ld a, [wCaseId]
+    ld l, a
+    ld h, $00
+    add hl, hl
+    ld bc, ObjPalTables
+    add hl, bc
+    ld c, [hl]
+    inc hl
+    ld b, [hl]
+    pop af
+    ld l, a
+    ld h, $00
+    add hl, hl
+    add hl, bc
+    ld c, [hl]
+    inc hl
+    ld b, [hl]
+    ld d, $40
+    ld hl, wObjPalNext
+
+; Copy the next object-palette byte into staging.
+StageObjPalNextByte:
+jr_000_1ab1:
+    ld a, [bc]
+    ld [hl+], a
+    inc bc
+    dec d
+    jr nz, StageObjPalNextByte
+
+    call PopRomBank
+    pop de
+    pop bc
+    pop hl
+    ret
+; END MODULE scene_pal.asm
+; BEGIN MODULE ui_pal.asm
+
+; Copy bank $0a entry A to the live BG palette buffer and request palette upload.
+LoadUiPal:
+
+
+    push de
+    push af
+    ld a, UiPaletteRomBank
+    call PushRomBank
+    pop af
+    sla a
+    ld c, a
+    ld b, $00
+    ld hl, UiPalRefs
+    add hl, bc
+    ld a, [hl+]
+    ld c, a
+    ld a, [hl+]
+    ld b, a
+    ld d, UiPaletteByteCount
+    ld hl, wBgPal
+
+; Copy the next UI palette byte into the live buffer.
+LoadUiPalNextByte:
+jr_000_1ad8:
+    ld a, [bc]
+
+Call_000_1ad9:
+    ld [hl+], a
+    inc bc
+    dec d
+    jr nz, LoadUiPalNextByte
+
+    call PopRomBank
+    call RequestPals
+    pop de
+    ret
+
+; Stage 64 BG bytes from UiMapPalRefs using the original eight-bit doubled index.
+StageUiMapPal:
+StageMapPal:
+
+
+Call_000_1ae6:
+    push de
+    push af
+    ld hl, UiMapPalRefs
+    ld a, UiPaletteRomBank
+    jr StageUiPalSelectEntry
+
+; Stage 64 BG palette bytes from bank $0a table $4000 through the shared copy path.
+StageUiBg:
+
+    push de
+    push af
+    ld hl, UiPalRefs
+    ld a, UiPaletteRomBank
+
+; Select a UI or map palette table entry.
+StageUiPalSelectEntry:
+jr_000_1af6:
+    call PushRomBank
+    pop af
+    sla a
+    ld c, a
+    ld b, $00
+    add hl, bc
+    ld a, [hl+]
+    ld c, a
+    ld a, [hl+]
+
+Call_000_1b03:
+    ld b, a
+    ld d, UiPaletteByteCount
+    ld hl, wBgPalNext
+
+; Copy the next UI background-palette byte into staging.
+StageUiBgNextByte:
+jr_000_1b09:
+    ld a, [bc]
+    ld [hl+], a
+    inc bc
+    dec d
+    jr nz, StageUiBgNextByte
+
+    call PopRomBank
+    pop de
+    ret
+
+; Stage 64 OBJ bytes from UiPalRefs into wObjPalNext, preserving DE.
+StageUiObjPal:
+StageUiObj:
+
+
+Call_000_1b14:
+    push de
+    push af
+    ld a, UiPaletteRomBank
+    call PushRomBank
+    pop af
+    sla a
+
+Jump_000_1b1e:
+    ld c, a
+    ld b, $00
+    ld hl, UiPalRefs
+    add hl, bc
+    ld a, [hl+]
+    ld c, a
+    ld a, [hl+]
+    ld b, a
+    ld d, UiPaletteByteCount
+    ld hl, wObjPalNext
+
+; Copy the next UI object-palette byte into staging.
+StageUiObjNextByte:
+jr_000_1b2e:
+    ld a, [bc]
+    ld [hl+], a
+    inc bc
+    dec d
+    jr nz, StageUiObjNextByte
+
+    call PopRomBank
+    pop de
+    ret
+; END MODULE ui_pal.asm
 ; BEGIN MODULE ui_res.asm
 
 ; Stage 64 map-palette bytes in bank $0a, restore the caller bank, then read bank 9.
@@ -1727,10 +4044,858 @@ Call_000_1f22:
 Call_000_1f30:
     ret
 ; END MODULE item_state.asm
-INCLUDE "op_attr.asm"
-INCLUDE "room.asm"
-INCLUDE "room_direct.asm"
-INCLUDE "state_view.asm"
+; BEGIN MODULE op_attr.asm
+
+; Test the selected attribute bit 0, then read a target and branch when set.
+BranchAttr0:
+
+
+    call TestAttr0
+    jp BranchIfSet
+
+; Test the selected attribute bit 0, then read a target and branch when clear.
+BranchNoAttr0:
+
+
+    call TestAttr0
+    jp BranchIfClear
+
+; Read an indexed property 4 byte and test bit 0; zero leaves the existing result bit unchanged.
+TestProp4:
+
+
+    call ReadArg
+
+Call_000_1f40:
+    ld l, a
+    ld h, $00
+    ld bc, wProp4
+    add hl, bc
+    ld a, [hl]
+    jr TestAttrBit0Value
+
+; Clear result bit 0, then test bit 0 of the selected operation attribute.
+TestAttr0:
+
+Call_000_1f4a:
+    call ClearResult
+    ld bc, wOpAttr
+    ldh a, [hItemSlot]
+    ld l, a
+    ldh a, [hItemSlot+1]
+    ld h, a
+    add hl, bc
+    ld a, [hl]
+
+; Set the result when A bit zero is set; otherwise retain the current result.
+TestAttrBit0Value:
+jr_000_1f58:
+    bit 0, a
+    ret z
+
+    jp SetResult
+
+; Set bit 0 of the selected operation attribute.
+SetAttr0:
+
+
+Call_000_1f5e:
+    ld bc, wOpAttr
+    ldh a, [hItemSlot]
+    ld l, a
+    ldh a, [hItemSlot+1]
+    ld h, a
+    add hl, bc
+    ld a, [hl]
+    or OpAttrBit0Mask
+    ld [hl], a
+    ret
+
+; Clear first-slot attribute bit 0, except when a nonzero slot low byte and alternate type/value 3/1 select the current slot.
+ClearAttr0:
+
+
+Call_000_1f6d:
+    ldh a, [hItemSlot]
+    cp OpSlotPrimary
+    jr z, ClearAttr0Primary
+
+    ld a, [wItemType+OpSlotAlternate]
+    cp $03
+    jr nz, ClearAttr0Primary
+
+    ld a, [wItemId+OpSlotAlternate]
+    cp $01
+    jr z, ClearAttr0Selected
+
+; Clear bit zero of the primary attribute outside the alternate-item exception.
+ClearAttr0Primary:
+jr_000_1f81:
+    ld a, [wOpAttr]
+    and OpAttrBit0ClearMask
+    ld [wOpAttr], a
+    ret
+
+
+; Clear bit zero in the selected slot for alternate type three and ID one.
+ClearAttr0Selected:
+jr_000_1f8a:
+    ld bc, wOpAttr
+    ldh a, [hItemSlot]
+    ld l, a
+    ldh a, [hItemSlot+1]
+    ld h, a
+    add hl, bc
+    ld a, [hl]
+    and OpAttrBit0ClearMask
+    ld [hl], a
+    ret
+
+; Clear result bit 0, then test bit 1 of the selected operation attribute.
+TestAttr1:
+
+
+    call ClearResult
+    ld bc, wOpAttr
+    ldh a, [hItemSlot]
+    ld l, a
+    ldh a, [hItemSlot+1]
+    ld h, a
+    add hl, bc
+    ld a, [hl]
+    and OpAttrBit1Mask
+    ret z
+
+    call SetResult
+    ret
+
+; Set bit 1 of the selected operation attribute.
+SetAttr1:
+
+
+Call_000_1fae:
+    ld bc, wOpAttr
+    ldh a, [hItemSlot]
+    ld l, a
+    ldh a, [hItemSlot+1]
+    ld h, a
+    add hl, bc
+    ld a, [hl]
+    or OpAttrBit1Mask
+    ld [hl], a
+    ret
+
+; Clear bit 1 of the selected operation attribute.
+ClearAttr1:
+
+
+    ld bc, wOpAttr
+    ldh a, [hItemSlot]
+    ld l, a
+    ldh a, [hItemSlot+1]
+    ld h, a
+    add hl, bc
+    ld a, [hl]
+    and OpAttrBit1ClearMask
+    ld [hl], a
+    ret
+
+; Test the selected attribute bit 2, then read a target and branch when set.
+BranchAttr2:
+
+
+    call TestAttr2
+    jp BranchIfSet
+
+; Test the selected attribute bit 2, then read a target and branch when clear.
+BranchNoAttr2:
+
+
+    call TestAttr2
+    jp BranchIfClear
+
+; Clear result bit 0, then test bit 2 of the selected operation attribute.
+TestAttr2:
+
+
+Call_000_1fd8:
+    call ClearResult
+    ld bc, wOpAttr
+    ldh a, [hItemSlot]
+
+Jump_000_1fe0:
+    ld l, a
+    ldh a, [hItemSlot+1]
+    ld h, a
+    add hl, bc
+    ld a, [hl]
+    and OpAttrBit2Mask
+    ret z
+
+    call SetResult
+    ret
+
+; Set bit 2 of the selected operation attribute.
+SetAttr2:
+
+
+Call_000_1fed:
+    ld bc, wOpAttr
+    ldh a, [hItemSlot]
+    ld l, a
+    ldh a, [hItemSlot+1]
+    ld h, a
+    add hl, bc
+    ld a, [hl]
+
+Jump_000_1ff8:
+    or OpAttrBit2Mask
+    ld [hl], a
+
+Call_000_1ffb:
+    ret
+
+; Clear bit 2 of the selected operation attribute.
+ClearAttr2:
+
+
+Call_000_1ffc:
+Jump_000_1ffc:
+    ld bc, wOpAttr
+
+Jump_000_1fff:
+    ldh a, [hItemSlot]
+    ld l, a
+
+Jump_000_2002:
+    ldh a, [hItemSlot+1]
+    ld h, a
+    add hl, bc
+    ld a, [hl]
+    and OpAttrBit2ClearMask
+    ld [hl], a
+    ret
+; END MODULE op_attr.asm
+; BEGIN MODULE room.asm
+; Test the selected item state without fetching a script operand.
+; Accepted exits consume one destination byte in Case I, two in Case II.
+; Rejected exits consume neither destination byte and end the action.
+CheckRoomExit:
+
+    ld bc, wItemId
+    ldh a, [hItemSlot]
+    ld l, a
+    ldh a, [hItemSlot+1]
+    ld h, a
+    add hl, bc
+    ld a, [hl]
+    call ReadStateBit
+    ld a, [wStateResult]
+    and $01
+    jr nz, PrepRoomMove
+
+    ld a, [wCaseId]
+
+Call_000_2023:
+    cp $00
+    jr nz, RejectCase2RoomExit
+
+    ld a, $63
+    call ShowMsg2
+    pop bc
+    jp EndBankAction
+
+
+; Show the Case II message when the selected exit is unavailable.
+RejectCase2RoomExit:
+jr_000_2030:
+    ld a, $d1
+    call ShowMsg0
+    pop bc
+    jp EndBankAction
+
+; Save state and return without reading script arguments.
+SaveStateRet:
+
+
+    call SaveState
+    ret
+
+; Restore Case I objects and update room-dependent object flags before moving.
+; Case II opcode $3b enters here without checking the selected exit state.
+PrepRoomMove:
+
+Jump_000_203d:
+jr_000_203d:
+    ld a, [wCaseId]
+
+Call_000_2040:
+    cp $00
+    jr nz, RoomMoveSaveState
+
+    push af
+    ld a, $02
+    call PushRomBank
+
+Call_000_204a:
+    pop af
+
+Call_000_204b:
+    call RestoreC1Objs
+    call PopRomBank
+
+Call_000_2051:
+    ld bc, wItemId
+    ldh a, [hItemSlot]
+    ld l, a
+    ldh a, [hItemSlot+1]
+    ld h, a
+    add hl, bc
+    ld a, [hl]
+    cp C1DoorIdBlueCabPeoria
+    jr nz, RoomMoveCheckYellowCabEntry
+
+    ld a, C1CabIsYellow
+    call ClearObjFlag
+    jr RoomMoveCheckCabFare
+
+; Check the Peoria yellow-cab item before selecting the cab color.
+RoomMoveCheckYellowCabEntry:
+RoomMoveCheckItem28:
+jr_000_2067:
+    cp C1DoorIdYellowCabPeoria
+    jr nz, RoomMoveCheckCabFare
+
+    ld a, C1CabIsYellow
+
+Jump_000_206d:
+    call SetObjFlag
+
+; Read the pending cab fare flag before leaving the room.
+RoomMoveCheckCabFare:
+jr_000_2070:
+    ld a, C1CabFarePending
+    call ReadObjFlag
+
+Jump_000_2075:
+    ld a, [wStateResult]
+    and $01
+
+Jump_000_207a:
+    jr z, RoomMoveClearCabFare
+
+    ld a, [wRoomId]
+    cp C1RoomIdBlueCabPeoria
+    jr z, RoomMoveSetBlueCabDebt
+
+Jump_000_2083:
+    cp C1RoomIdYellowCabPeoria
+    jr z, RoomMoveSetYellowCabDebt
+
+Jump_000_2087:
+    jr RoomMoveClearCabFare
+
+; Set the blue cab debt flag when leaving room 26h.
+RoomMoveSetBlueCabDebt:
+jr_000_2089:
+    ld a, C1BlueCabDebt
+    call SetObjFlag
+    jr RoomMoveClearCabFare
+
+; Set the yellow cab debt flag when leaving room 27h.
+RoomMoveSetYellowCabDebt:
+jr_000_2090:
+    ld a, C1YellowCabDebt
+    call SetObjFlag
+
+; Clear the pending cab fare flag after the room check.
+RoomMoveClearCabFare:
+jr_000_2095:
+    ld a, C1CabFarePending
+    call ClearObjFlag
+
+; Save the current state before flushing room changes.
+RoomMoveSaveState:
+jr_000_209a:
+    call SaveState
+
+; Flush pending changes, then read destination arguments and enter the room.
+; Direct entry through Case II opcode $4f skips the SaveState call above.
+MoveRoomFlush:
+    push af
+
+Jump_000_209e:
+    ld a, $02
+    call PushRomBank
+    pop af
+    call FlushChanges
+    call PopRomBank
+    ld a, [wChangeMode]
+    cp $01
+    jr nz, MoveRoom
+
+    ld a, $02
+    ld [wChangeMode], a
+
+Call_000_20b6:
+    call RefreshLists
+; Save the previous room, read the case-specific destination arguments, then enter it.
+MoveRoom:
+
+jr_000_20b9:
+    ld a, [wRoomId]
+    ld [wPrevRoom], a
+    ld a, [wCaseId]
+    cp $00
+    jr nz, RoomMoveReadCase2Args
+
+    call ReadArg
+    jr RoomMoveChooseDestination
+
+; Read two room IDs for a Case II move; arg 1 is not a bank or opcode.
+RoomMoveReadCase2Args:
+jr_000_20cb:
+    call ReadArgs2
+
+; Use argument zero unless it matches the current room, then use argument one.
+RoomMoveChooseDestination:
+jr_000_20ce:
+    ld a, [wRoomId]
+    ld d, a
+    ld a, [wArg0]
+    cp d
+    jr nz, EnterRoom
+
+    ld a, [wArg1] ; Case I only reads arg 0 here; arg 1 can retain its previous value.
+
+; A = new room ID; use previous-room effects, then draw its scene and objects.
+EnterRoom:
+
+Call_000_20db:
+Jump_000_20db:
+jr_000_20db:
+    ld [wRoomId], a
+    call ResetObjScroll
+    ld a, [wCaseId]
+    cp $00
+    jr nz, EnterCase2Room
+
+    push af
+    ld a, $01
+    call PushRomBank
+    pop af
+    call PickC1Fx
+    call PopRomBank
+    push af
+    ld a, $01
+    call PushRomBank
+    pop af
+    call PickC1Scene
+
+Call_000_20ff:
+Jump_000_20ff:
+    call PopRomBank
+    push af
+
+Call_000_2103:
+    ld a, $01
+    call PushRomBank
+
+Jump_000_2108:
+    pop af
+
+Jump_000_2109:
+    call FillRoomPanel
+    call PopRomBank
+    push af
+    ld a, $01
+    call PushRomBank
+    pop af
+    call DrawC1Marks
+    call PopRomBank
+    jr EnterRoomDrawScene
+
+; Select Case II scene effects, art, panel, and object marks.
+EnterCase2Room:
+jr_000_211e:
+    push af
+    ld a, $03
+    call PushRomBank
+    pop af
+    call PickC2Fx
+    call PopRomBank
+    push af
+    ld a, $03
+    call PushRomBank
+    pop af
+    call PickC2Scene
+    call PopRomBank
+    push af
+    ld a, $01
+    call PushRomBank
+    pop af
+    call FillRoomPanel
+    call PopRomBank
+    push af
+
+Jump_000_2146:
+    ld a, $03
+
+Jump_000_2148:
+    call PushRomBank
+    pop af
+    call DrawC2Marks
+    call PopRomBank
+
+; Draw the selected scene and build the room object list.
+EnterRoomDrawScene:
+jr_000_2152:
+    call ShowScene
+    call BuildObjList
+    push af
+    ld a, $03
+    call PushRomBank
+
+Call_000_215e:
+    pop af
+    call PlayDesertMotion
+    call PopRomBank
+    ld a, [wRoomId]
+    cp RoomTracksA
+    jr c, ResetEscapeSteps
+
+    ld a, [wC2EscapeSteps]
+    inc a
+    jr StoreEscapeSteps
+
+; Clear the escape-step counter outside the tracked room range.
+ResetEscapeSteps:
+jr_000_2172:
+    xor a
+
+; Store the updated escape-step counter before the end check.
+StoreEscapeSteps:
+jr_000_2173:
+    ld [wC2EscapeSteps], a
+    push af
+    ld a, $03
+    call PushRomBank
+    pop af
+    call CheckDesertEnd
+    call PopRomBank
+
+Call_000_2183:
+    ret
+; END MODULE room.asm
+; BEGIN MODULE room_direct.asm
+
+; Save the room state and changes, read the current passenger-room platform in bank three, then enter it.
+LeaveTrain:
+MoveC2Room:
+
+
+    push af
+    ld a, $00
+
+Call_000_2187:
+    call PushRomBank
+    pop af
+    call StoreRoomState
+    call PopRomBank
+    push af
+    ld a, $03
+    call PushRomBank
+    pop af
+    call TrainRoomExit
+    call PopRomBank
+    jp EnterRoom
+
+; Save state, flush changes, promote list mode one to two, and store the previous room ID.
+StoreRoomState:
+
+
+Call_000_21a1:
+    call SaveState
+    push af
+    ld a, $02
+    call PushRomBank
+    pop af
+    call FlushChanges
+    call PopRomBank
+    ld a, [wChangeMode]
+    cp $01
+    jr nz, StorePreviousRoom
+
+    ld a, $02
+    ld [wChangeMode], a
+    call RefreshLists
+
+; Store the current room as the previous room after optional list-mode promotion.
+StorePreviousRoom:
+jr_000_21c0:
+    ld a, [wRoomId]
+    ld [wPrevRoom], a
+    ret
+
+; Read one room argument and enter the direct room drawing path.
+ScriptRoomDraw:
+
+
+    call ReadArg
+
+; Set the room ID, select its scene and panel, then show the scene and build room objects.
+DrawRoomAt:
+
+Call_000_21ca:
+    ld [wRoomId], a
+    call ResetObjScroll
+    ld a, [wCaseId]
+
+Jump_000_21d3:
+    cp $00
+    jr nz, DrawRoomCase2
+
+    push af
+    ld a, $01
+    call PushRomBank
+    pop af
+    call PickC1Scene
+    call PopRomBank
+    push af
+    ld a, $01
+    call PushRomBank
+    pop af
+    call FillRoomPanel
+    call PopRomBank
+    push af
+    ld a, $01
+    call PushRomBank
+    pop af
+    call DrawC1Marks
+    call PopRomBank
+    jr DrawRoomFinish
+
+Jump_000_2200:
+; Select the Case II scene, panel, and marks before the shared drawing tail.
+DrawRoomCase2:
+jr_000_2200:
+    push af
+    ld a, $03
+    call PushRomBank
+    pop af
+    call PickC2Scene
+    call PopRomBank
+    push af
+    ld a, $01
+    call PushRomBank
+    pop af
+    call FillRoomPanel
+    call PopRomBank
+    push af
+    ld a, $03
+    call PushRomBank
+    pop af
+    call DrawC2Marks
+    call PopRomBank
+
+; Retain the shared Case I mark call, show the scene, and build room objects.
+DrawRoomFinish:
+jr_000_2227:
+    push af
+    ld a, $01
+    call PushRomBank
+    pop af
+    call DrawC1Marks
+    call PopRomBank
+    call ShowScene
+    call BuildObjList
+    ret
+; END MODULE room_direct.asm
+; BEGIN MODULE state_view.asm
+
+; Set the selected item state and attribute 2, play the case cue, and refresh the scene.
+SetSelStateView:
+
+
+    ld bc, wItemId
+    ldh a, [hItemSlot]
+    ld l, a
+    ldh a, [hItemSlot+1]
+    ld h, a
+    add hl, bc
+    ld a, [hl]
+    call SetStateBit
+    call SetAttr2
+    ld bc, wItemId
+    ldh a, [hItemSlot]
+    ld l, a
+    ldh a, [hItemSlot+1]
+    ld h, a
+    add hl, bc
+    ld a, [hl]
+    call PlayCaseCue
+    jp RefreshStateView
+
+; Read a state ID, set its state and attribute 2, then play the cue and refresh.
+ScriptSetStateView:
+
+
+    call ReadArg
+    call SetStateBit
+
+Jump_000_2263:
+    call SetAttr2
+
+Call_000_2266:
+Jump_000_2266:
+    ld a, [wArg0]
+    call PlayCaseCue
+
+; Reset object scrolling, pick the scene, and run the original case-specific refresh.
+RefreshStateView:
+
+Call_000_226c:
+Jump_000_226c:
+jr_000_226c:
+    call ResetObjScroll
+    ld a, [wCaseId]
+    cp $00
+    jr nz, RefreshStateCase2
+
+    push af
+    ld a, $01
+    call PushRomBank
+    pop af
+    call PickC1Scene
+    call PopRomBank
+    push af
+    ld a, $02
+    call PushRomBank
+    pop af
+    call RefreshC1
+    call PopRomBank
+    ret
+
+
+; Select the Case II scene in bank three and reload it.
+RefreshStateCase2:
+jr_000_2291:
+    push af
+    ld a, $03
+    call PushRomBank
+    pop af
+    call PickC2Scene
+
+Jump_000_229b:
+    call PopRomBank
+    call ReloadScene
+    ret
+
+; Read and set the current train-room fare-view state, then refresh without an attribute or cue change.
+ShowCarFare:
+SetC2RoomView:
+
+
+Jump_000_22a2:
+    push af
+    ld a, $03
+    call PushRomBank
+    pop af
+    call TrainRoomState
+    call PopRomBank
+    jr SetStateDraw
+
+; Read a state ID and use the state-only refresh path.
+ScriptSetStateDraw:
+
+    call ReadArg
+
+; Set state A and refresh the scene, retaining the original lack of attribute and cue changes.
+SetStateDraw:
+
+Call_000_22b4:
+jr_000_22b4:
+    call SetStateBit
+    ld a, [wArg0]
+    jr RefreshStateView
+
+; Clear the selected item state and attribute 2, play the case cue, and refresh the scene.
+ClearSelStateView:
+
+Call_000_22bc:
+    ld bc, wItemId
+    ldh a, [hItemSlot]
+    ld l, a
+    ldh a, [hItemSlot+1]
+    ld h, a
+    add hl, bc
+    ld a, [hl]
+    call ClearStateBit
+    call ClearAttr2
+    ld bc, wItemId
+    ldh a, [hItemSlot]
+
+Jump_000_22d2:
+    ld l, a
+    ldh a, [hItemSlot+1]
+    ld h, a
+    add hl, bc
+
+Call_000_22d7:
+    ld a, [hl]
+    call PlayCaseCue
+    jp RefreshStateView
+
+; Clear the current train-room fare-view state, play its cue, and refresh.
+HideCarFare:
+ClearC2RoomView:
+
+
+    push af
+    ld a, $03
+    call PushRomBank
+    pop af
+    call TrainRoomState
+    call PopRomBank
+    jp ClearStateView
+
+; Clear boarding-door then destination-door state; retain both cue and scene refresh calls.
+ClearTrainLinks:
+ClearC2ExtraView:
+
+
+    push af
+    ld a, $03
+    call PushRomBank
+    pop af
+    call ReadTrainBoardingDoorState
+    call PopRomBank
+    call ClearStateView
+    push af
+
+Jump_000_22ff:
+    ld a, $03
+    call PushRomBank
+    pop af
+    call ReadTrainDestinationDoorState
+    call PopRomBank
+    jp ClearStateView
+
+; Read a state ID, clear it, play the case cue, and refresh the scene.
+ScriptClrStateView:
+
+
+    call ReadArg
+
+; Clear state A, play the case cue, and refresh the scene.
+ClearStateView:
+
+Call_000_2311:
+Jump_000_2311:
+    call ClearStateBit
+    call PlayCaseCue
+    jp RefreshStateView
+; END MODULE state_view.asm
 ; BEGIN MODULE script_room.asm
 
 ; Read a room argument and use the existing branch-if-set path on a match.
@@ -1882,7 +5047,178 @@ Call_000_23bd:
     call SubmitMapQueue
     ret
 ; END MODULE c2_panel_call.asm
-INCLUDE "list_add.asm"
+; BEGIN MODULE list_add.asm
+
+; Call the selected-slot list insertion path.
+AddSelList:
+
+
+Call_000_23db:
+    call AppendSelList
+    ret
+
+; Apply the selected-slot and case-specific list checks, append its packed value, and refresh state.
+AppendSelList:
+
+
+Call_000_23df:
+    ld a, [wInputKind]
+    cp InputKindListRow
+    jr nz, AppendSelListCheckCase
+
+    ld a, [wChangeMode]
+    cp $01
+    jr nz, AppendSelListCheckCase
+
+    ld bc, wSelMode
+    ldh a, [hItemSlot]
+    ld l, a
+    ldh a, [hItemSlot+1]
+    ld h, a
+    add hl, bc
+    ld a, [hl]
+    ld [wChangeMode], a
+    ld bc, wSelRow
+    ldh a, [hItemSlot]
+
+Call_000_2400:
+    ld l, a
+    ldh a, [hItemSlot+1]
+
+Call_000_2403:
+    ld h, a
+    add hl, bc
+    ld a, [hl]
+    ld [wListRow], a
+    call DropListHead
+    call StoreWorkGroup
+
+; Set the selected attribute and check Case II list restrictions.
+; SetAttr0 changes the slot attribute; it does not directly set the loose-item bitmap.
+AppendSelListCheckCase:
+jr_000_240f:
+    call SetAttr0
+    ld a, [wCaseId]
+    cp $00
+    jr z, AppendSelListStorePacked
+
+    call CheckC2ListItem
+    ld a, [wStateResult]
+    and $01
+    jr nz, AppendSelListFinishInput
+
+Jump_000_2423:
+; Append the selected packed value and update list end state.
+AppendSelListStorePacked:
+jr_000_2423:
+    call GetListEndPos
+    ld bc, wListPacked
+    ldh a, [hItemSlot]
+    ld l, a
+    ldh a, [hItemSlot+1]
+    ld h, a
+    add hl, bc
+    ld a, [hl]
+    ld b, a
+    ldh a, [hChangePos]
+    ld l, a
+    ldh a, [hChangePos+1]
+    ld h, a
+    ld a, b
+
+Jump_000_2439:
+    ld bc, wListBase
+    add hl, bc
+    ld [hl], a
+    call ResumeTextUI
+    call StoreListEnd
+    ld a, [wListMax]
+    ld [wOpByte], a
+
+Jump_000_244a:
+    call RefreshListMode
+    push af
+    ld a, $02
+    call PushRomBank
+    pop af
+    call IncListEnd
+    call PopRomBank
+
+; Refresh object visibility or handle delayed list input.
+AppendSelListFinishInput:
+jr_000_245a:
+    ld a, [wInputKind]
+    cp InputKindListRow
+    jr z, AppendSelListWaitForList
+
+    ld a, [wHitObj]
+    call ClearObjVisible
+
+; Refresh objects and advance the current pending index beyond the last record.
+FinishListAdd:
+
+Jump_000_2467:
+    call RefreshObjs
+    ld a, [wPendingLast]
+    inc a
+    ld [wPendingCur], a
+    ret
+
+
+; Wait before restoring list mode unless the wait is skipped.
+AppendSelListWaitForList:
+jr_000_2472:
+    ld a, [wSkipListWait]
+    cp ListWaitSkipEnabled
+    ret z
+
+    ld a, ListFeedbackWaitTicks
+    call WaitTicks
+    ld a, $01
+    ld [wChangeMode], a
+    call RefreshLists
+    ret
+
+; Set the item flag for A and enter the argument-value list insertion continuation.
+AddItemList:
+
+
+Call_000_2486:
+    call SetItemFlag
+    jr AddArgListStore
+
+; Read and set an item flag, append argument zero at the list end, and refresh objects.
+AddArgList:
+
+    call SetItemArg
+
+; Append argument zero to the active list and refresh objects.
+AddArgListStore:
+jr_000_248e:
+    call GetListEndPos
+    ld a, [wArg0]
+    ld b, a
+    ldh a, [hChangePos]
+    ld l, a
+    ldh a, [hChangePos+1]
+    ld h, a
+    ld a, b
+    ld bc, wListBase
+    add hl, bc
+    ld [hl], a
+    ld a, [wListMax]
+    ld [wOpByte], a
+    call RefreshListMode
+
+Jump_000_24aa:
+    push af
+    ld a, $02
+    call PushRomBank
+    pop af
+    call IncListEnd
+    call PopRomBank
+    jp FinishListAdd
+; END MODULE list_add.asm
 ; BEGIN MODULE list_group.asm
 
 ; Locate the pending record using a 16-bit doubled index; accept only type two.
@@ -2279,8 +5615,289 @@ jr_000_283b:
     call RefreshListMode
     ret
 ; END MODULE list_quick.asm
-INCLUDE "alt_target.asm"
-INCLUDE "alt_room_obj.asm"
+; BEGIN MODULE alt_target.asm
+
+; Apply regional alternate-target checks and input loops; retain the caller-stack and ROM-bank exit paths.
+PickAltTarget:
+
+
+    ld a, [wCaseId]
+    cp $00
+    jr nz, C2AltTargetCheck
+
+    ld a, C1AltTargetBypass
+    call ReadObjFlag
+    ld a, [wStateResult]
+    and $01
+    jr nz, C1AltTargetBegin
+
+    ld a, [wItemType]
+    cp $03
+    jr nz, C1AltTargetCheckAttr
+
+    ld a, [wItemId]
+    cp $08
+    jr z, C1AltTargetBegin
+
+    cp $2d
+    jr z, C1AltTargetBegin
+
+; Check attribute zero unless an ammunition item or bypass flag permits selection.
+C1AltTargetCheckAttr:
+jr_000_2868:
+    call TestAttr0
+    ld a, [wStateResult]
+    and $01
+    jr nz, C1AltTargetBegin
+
+    pop bc
+    jp EndBankAction
+
+
+; Clear the bypass flag before entering alternate-target selection.
+C1AltTargetBegin:
+jr_000_2876:
+    ld a, C1AltTargetBypass
+    call ClearObjFlag
+
+; Poll the cursor and process alternate input until the selection ends.
+C1AltTargetInputLoop:
+jr_000_287b:
+    push af
+    ld a, $01
+    call PushRomBank
+    pop af
+    call PollCursor
+    call PopRomBank
+    push af
+    ld a, $01
+    call PushRomBank
+    pop af
+    call HandleAltInput
+    call PopRomBank
+    ld a, C1AltTargetCancelled
+    call ReadObjFlag
+    ld a, [wStateResult]
+    and $01
+    jr nz, C1AltTargetCancelExit
+
+    ld a, [wStateResult]
+    and $04
+    jr nz, C1AltTargetInputLoop
+
+    pop bc
+    call PopRomBank
+    ret
+
+
+; Clear the cancellation flag and restore the original caller and ROM-bank exit.
+C1AltTargetCancelExit:
+jr_000_28ad:
+    ld a, C1AltTargetCancelled
+    call ClearObjFlag
+    pop bc
+    call PopRomBank
+    ret
+
+
+; Check the Case II bypass flag and attribute-zero requirement.
+C2AltTargetCheck:
+jr_000_28b7:
+    ld a, C2AltTargetBypass
+    call ReadObjFlag
+    jr nz, C2AltTargetBegin
+
+    call TestAttr0
+    ld a, [wStateResult]
+    and $01
+    jr nz, C2AltTargetBegin
+
+    ld a, [wSelAction]
+    cp SelActionUse
+    jr z, C2AltTargetUseReject
+
+    ld a, $e5
+    call ShowMsg0
+    pop bc
+    jp EndBankAction
+
+
+; Show the use-action rejection and end the banked action.
+C2AltTargetUseReject:
+C2AltTargetAction2Reject:
+jr_000_28d8:
+    ld a, $9e
+    call ShowMsg1
+    pop bc
+    jp EndBankAction
+
+
+; Clear the Case II bypass flag and choose the selection prompt.
+C2AltTargetBegin:
+jr_000_28e1:
+    ld a, C2AltTargetBypass
+    call ClearObjFlag
+    ld a, [wSelAction]
+    cp SelActionUse
+    jr z, C2AltTargetUsePrompt
+
+    ld a, $a7
+    call ShowMsg1
+    jr C2AltTargetInputLoop
+
+; Show the alternate-target prompt for use.
+C2AltTargetUsePrompt:
+C2AltTargetAction2Prompt:
+jr_000_28f4:
+    ld a, $15
+    call ShowMsg1
+
+; Poll the cursor and process alternate input using the Case II flags.
+C2AltTargetInputLoop:
+jr_000_28f9:
+    push af
+    ld a, $01
+    call PushRomBank
+
+Call_000_28ff:
+    pop af
+    call PollCursor
+    call PopRomBank
+    push af
+    ld a, $01
+    call PushRomBank
+    pop af
+    call HandleAltInput
+    call PopRomBank
+    ld a, C2AltTargetCancelled
+    call ReadObjFlag
+    jr nz, C2AltTargetCancelExit
+
+    ld a, [wStateResult]
+    and $04
+    jr nz, C2AltTargetInputLoop
+
+    pop bc
+
+Jump_000_2922:
+    call PopRomBank
+    ret
+
+
+; Clear the Case II cancellation flag and restore the banked caller exit.
+C2AltTargetCancelExit:
+jr_000_2926:
+    ld a, C2AltTargetCancelled
+    call ClearObjFlag
+    pop bc
+    call PopRomBank
+    ret
+; END MODULE alt_target.asm
+; BEGIN MODULE alt_room_obj.asm
+
+; Accept alternate type two, or scan the case-one room table for the first-slot type/ID and cursor hit.
+CheckAltRoomObj:
+
+
+    ld a, [wAltSlot]
+    cp $02
+    jr nz, C1AltRoomLoadRecords
+
+    call SetResult
+    ret
+
+
+; Select bank five and resolve the current room object-record pointer.
+C1AltRoomLoadRecords:
+jr_000_293b:
+    ld a, $05
+    call PushRomBank
+    ld a, [wRoomId]
+    ld l, a
+
+Call_000_2944:
+    ld h, $00
+    add hl, hl
+    ld bc, C1EntryRefs
+    add hl, bc
+
+Jump_000_294b:
+    ld a, [hl+]
+    ld [wRoomObjPtr], a
+    ld a, [hl]
+    ld [wRoomObjPtr+1], a
+
+; Scan the current alternate-object record for the selected item and cursor hit.
+ScanAltRoom:
+
+Jump_000_2953:
+    ld a, [wRoomObjPtr]
+
+Jump_000_2956:
+    ld l, a
+
+Call_000_2957:
+    ld a, [wRoomObjPtr+1]
+    ld h, a
+    ld a, [hl]
+    cp $ff
+    jp z, FailAltRoom
+
+    ld bc, $0004
+    add hl, bc
+    ld a, [hl+]
+    and $7f
+    ld c, a
+    ld a, [wItemType]
+    cp c
+    jr nz, C1AltRoomNextRecord
+
+    ld a, [hl-]
+
+Call_000_2970:
+    ld c, a
+    ld a, [wItemId]
+
+Call_000_2974:
+    cp c
+    jr nz, C1AltRoomNextRecord
+
+    call ReadCursorBox
+    ld a, [wStateResult]
+    and $80
+    jr z, C1AltRoomNextRecord
+
+    ld a, [hl+]
+
+Jump_000_2982:
+    and $7f
+    ld [wAltSlot], a
+    ld a, [hl+]
+    ld [wAltSlot+1], a
+    ld a, [hl]
+    ld [wHitObj], a
+    call PopRomBank
+    call SetResult
+    ret
+
+; On scan exhaustion, clear object flag $80, restore the bank, and clear the result.
+FailAltRoom:
+
+
+Jump_000_2996:
+    ld a, C1AltTargetBypass
+    call ClearObjFlag
+    call PopRomBank
+    call ClearResult
+    ret
+
+
+; Advance seven bytes after a type, item ID, or cursor-bounds mismatch.
+C1AltRoomNextRecord:
+jr_000_29a2:
+    call NextRoomObj
+    jp ScanAltRoom
+; END MODULE alt_room_obj.asm
 ; BEGIN MODULE script_put.asm
 
 ; Case I uses the current selection without an operand.
@@ -2357,7 +5974,135 @@ Jump_000_29f8:
     call PopRomBank
     ret
 ; END MODULE c1_group_write.asm
-INCLUDE "c1_coins.asm"
+; BEGIN MODULE c1_coins.asm
+
+; Read one argument before adding Case I coins.
+AddC1CoinsArg:
+AddListCountArg:
+    call ReadArg
+
+; Add wArg0 modulo 256. Clearing wListName leaves the selection intact
+; and returns the coin item ID (zero) in A for AddCoinFind.
+AddC1Coins:
+AddListCount:
+Call_000_2a09:
+    ld a, [wC1Coins]
+    ld e, a
+    ld a, [wArg0]
+    add e
+    ld [wC1Coins], a
+    xor a
+    ld [wListName], a
+    ret
+
+; Spend one coin and preserve the packed selection while refreshing its group.
+UseC1Coin:
+UseListCount:
+    call ClearResult
+    ld a, [wC1Coins]
+    cp $00
+    jr z, C1UseCoinEmpty
+
+    dec a
+    ld [wC1Coins], a
+    xor a
+    ld [wFindListValue], a
+    call FindListValue
+    ld a, [wFoundGroup]
+
+Jump_000_2a31:
+    ld [wOpByte], a
+    ld a, [wListPacked]
+    push af
+    call RefreshListMode
+    pop af
+    ld [wListPacked], a
+    call SetResult
+    ret
+
+; The result is cleared before the message and left untouched after it.
+C1UseCoinEmpty:
+jr_000_2a43:
+    ld a, $72
+    call ShowMsg2 ; Message Text10Message72: コインが ない・・・。[END]
+    ret
+
+; Deduct the fare before checking for an old debt. Only the yellow cab
+; at Peoria uses the yellow debt flag. All other rooms use blue.
+SpendC1Coins:
+SpendListCount:
+    call ReadArg
+    ld a, [wC1Coins]
+    ld hl, wArg0
+    sub [hl]
+    jr c, C1SpendCoinsInsufficient
+
+    ld [wC1Coins], a
+    ld a, [wRoomId]
+    cp C1RoomIdYellowCabPeoria
+    jr z, C1SpendCheckYellowDebt
+
+    ld a, C1BlueCabDebt
+    call ReadObjFlag
+    ld a, [wStateResult]
+    and $01
+    jr nz, C1SpendRefreshCoins
+
+    jr C1SpendMarkFarePaid
+
+C1SpendCheckYellowDebt:
+jr_000_2a6d:
+    ld a, C1YellowCabDebt
+    call ReadObjFlag
+    ld a, [wStateResult]
+    and $01
+    jr nz, C1SpendRefreshCoins
+
+; Set the fare-paid flag only when the selected cab has no previous debt.
+C1SpendMarkFarePaid:
+jr_000_2a79:
+    ld a, C1CabFarePaid
+    call SetObjFlag
+
+; Refresh the coin list entry and return success after payment.
+C1SpendRefreshCoins:
+jr_000_2a7e:
+    xor a
+    ld [wFindListValue], a
+    call FindListValue
+    ld a, [wFoundGroup]
+    ld [wOpByte], a
+    call RefreshListMode
+    call SetResult
+    ret
+
+; Only the two Peoria cab rooms record a debt when payment fails.
+C1SpendCoinsInsufficient:
+jr_000_2a92:
+    ld a, [wRoomId]
+    cp C1RoomIdBlueCabPeoria
+    jr z, C1SpendBlueDebt
+
+    cp C1RoomIdYellowCabPeoria
+    jr z, C1SpendYellowDebt
+
+    call ClearResult
+    ret
+
+C1SpendBlueDebt:
+jr_000_2aa1:
+    ld a, C1BlueCabDebt
+    call SetObjFlag
+    call ClearResult
+    ret
+
+C1SpendYellowDebt:
+jr_000_2aaa:
+    ld a, C1YellowCabDebt
+    call SetObjFlag
+    call ClearResult
+    ret
+; END MODULE c1_coins.asm
 INCLUDE "list_room.asm"
 ; BEGIN MODULE sel_name_test.asm
 
@@ -2712,11 +6457,9 @@ jr_000_2ca4:
 ; END MODULE c2_quarters.asm
 ; BEGIN MODULE c1_coin_test.asm
 
-; Consume one argument and set the result when the Case I coin count is less than or equal to it.
+; Opcode $4a sets the result if Ace has at most the specified number of coins.
 TestC1Coins:
 TestListCount:
-
-
     call ClearResult
     call ReadArg
     ld a, [wArg0]
@@ -2727,12 +6470,10 @@ TestListCount:
 
     jr nc, C1CoinLimitReturn
 
-; Set the result when the coin count is at or below the argument.
 C1CoinLimitMet:
 jr_000_2cba:
     call SetResult
 
-; Return after the coin-limit comparison.
 C1CoinLimitReturn:
 jr_000_2cbd:
     ret
@@ -2830,8 +6571,328 @@ ReturnHeldItem:
     call SetResult
     ret
 ; END MODULE c1_held_item.asm
-INCLUDE "c1_bullets.asm"
-INCLUDE "c1_ammo.asm"
+; BEGIN MODULE c1_bullets.asm
+
+; Add one script argument to the BULLET1 count with eight-bit wrap and write its name and packed selection.
+; The name write is wListName scratch; decoded IDs and wSelName are not rewritten.
+AddBullet1Arg:
+
+
+Call_000_2d3f:
+    call ReadArg
+    ld hl, wBullet1Count
+    add [hl]
+    ld [hl], a
+    ld a, C1ItemBullet1
+    ld [wListName], a
+    ld [wListPacked], a
+    ret
+
+; Add the argument to BULLET1, refresh its list group, hide the hit object, and set the result.
+; The returned search group is refreshed without a match check; success follows redraw.
+PickBullet1:
+
+
+    call AddBullet1Arg
+    ld a, C1ItemBullet1
+    ld [wArg0], a
+    ld [wFindListValue], a
+    call FindListValue
+    ld a, [wFoundGroup]
+    ld [wOpByte], a
+    call RefreshListMode
+    ld a, [wHitObj]
+    call ClearObjVisible
+    call RefreshObjs
+    call SetResult
+    ret
+
+; Increment the BULLET2 count with eight-bit wrap and write its name and packed selection.
+AddBullet2:
+
+
+Call_000_2d74:
+    ld a, [wBullet2Count]
+    inc a
+    ld [wBullet2Count], a
+    ld a, C1ItemBullet2
+    ld [wListName], a
+    ld [wListPacked], a
+    ret
+
+; Increment BULLET2, refresh its list group, hide the hit object, and set the result.
+PickBullet2:
+
+
+    call AddBullet2
+    ld a, C1ItemBullet2
+    ld [wArg0], a
+    ld [wFindListValue], a
+    call FindListValue
+    ld a, [wFoundGroup]
+    ld [wOpByte], a
+    call RefreshListMode
+    ld a, [wHitObj]
+    call ClearObjVisible
+    call RefreshObjs
+    call SetResult
+    ret
+
+; Consume one BULLET1 and refresh its list group; at zero, clear flag $80, show message $77, and clear the result.
+; A positive decrement may reach zero; this path has no explicit reserve-entry deletion.
+UseBullet1:
+
+
+    ld a, [wBullet1Count]
+    cp $00
+    jr z, C1Bullet1Empty
+
+    dec a
+    ld [wBullet1Count], a
+    ld a, C1ItemBullet1
+    ld [wListName], a
+    ld [wArg0], a
+    ld [wFindListValue], a
+    call FindListValue
+    ld a, [wFoundGroup]
+    ld [wOpByte], a
+    call RefreshListMode
+    call SetResult
+    ret
+
+
+; Clear the alternate-target bypass and show the first empty-reserve reply.
+C1Bullet1Empty:
+jr_000_2dce:
+    ld a, C1AltTargetBypass
+    call ClearObjFlag
+    ld a, $77
+    call ShowMsg2 ; Message Text10Message77: たまが ない・・・。[END]
+    call ClearResult
+    ret
+
+; Consume one BULLET2 and refresh its list group; at zero, clear flag $80, show message $78, and clear the result.
+UseBullet2:
+
+
+    ld a, [wBullet2Count]
+    cp $00
+    jr z, C1Bullet2Empty
+
+    dec a
+    ld [wBullet2Count], a
+    ld a, C1ItemBullet2
+    ld [wListName], a
+    ld [wArg0], a
+    ld [wFindListValue], a
+    call FindListValue
+    ld a, [wFoundGroup]
+    ld [wOpByte], a
+    call RefreshListMode
+    call SetResult
+    ret
+
+
+; Clear the alternate-target bypass and show the second empty-reserve reply.
+C1Bullet2Empty:
+jr_000_2e02:
+    ld a, C1AltTargetBypass
+    call ClearObjFlag
+    ld a, $78
+    call ShowMsg2 ; Message Text10Message78: たま2が ない・・・。[END]
+    call ClearResult
+    ret
+; END MODULE c1_bullets.asm
+; BEGIN MODULE c1_ammo.asm
+
+; Below six, add one loaded round if BULLET1 is nonzero and set the result; at six, clear flag $80 and the result.
+IncGun1Ammo:
+IncC1Count0:
+
+
+    ld a, [wGun1Ammo]
+    cp C1LoadedAmmoLimit
+    jr nc, C1Gun1LoadFull
+
+    ld a, [wBullet1Count]
+    cp $00
+    jr z, C1Gun1LoadResult
+
+    ld a, [wGun1Ammo]
+    inc a
+    ld [wGun1Ammo], a
+
+; Set the result after the first-gun reserve-count check.
+C1Gun1LoadResult:
+jr_000_2e25:
+    call SetResult
+    ret
+
+
+; Clear the alternate-target bypass and result when the first gun is full.
+C1Gun1LoadFull:
+jr_000_2e29:
+    ld a, C1AltTargetBypass
+    call ClearObjFlag
+
+Call_000_2e2e:
+    call ClearResult
+    ret
+
+; Consume a loaded round when available and set the result; at zero, clear the result.
+; Successful-shot Z is the decrement zero flag; SetResult does not change it.
+DecGun1Ammo:
+DecC1Count0:
+
+
+    ld a, [wGun1Ammo]
+    cp $00
+    jr z, C1Gun1FireEmpty
+
+    dec a
+    ld [wGun1Ammo], a
+    call SetResult
+    ret
+
+
+; Clear the result when the first gun has no loaded rounds.
+C1Gun1FireEmpty:
+jr_000_2e41:
+    call ClearResult
+    ret
+
+; Below six, add one loaded round if BULLET2 is nonzero and set the result; keep the original flag $b1/item $4b branch.
+IncGun3Ammo:
+IncC1Count2:
+
+
+    ld a, [wGun3Ammo]
+    cp C1LoadedAmmoLimit
+    jr nc, C1Gun3LoadFull
+
+    ld a, [wBullet2Count]
+    cp $00
+    jr z, C1Gun3LoadResult
+
+    ld a, [wGun3Ammo]
+    inc a
+    ld [wGun3Ammo], a
+    ld a, $b1
+    call ReadObjFlag
+
+Jump_000_2e5f:
+    ld a, [wStateResult]
+    and $01
+    jr nz, C1Gun3LoadFlagSet
+
+Jump_000_2e66:
+    ld a, $4b
+    call ClearItemFlag
+
+; Set the result after the third-gun loading checks.
+C1Gun3LoadResult:
+jr_000_2e6b:
+    call SetResult
+
+Call_000_2e6e:
+    ret
+
+
+; Retain the original branch that sets an already-tested flag $b1.
+C1Gun3LoadFlagSet:
+jr_000_2e6f:
+    ld a, $b1
+    call SetObjFlag
+    call SetResult
+    ret
+
+
+; Clear the alternate-target bypass and result when the third gun is full.
+C1Gun3LoadFull:
+jr_000_2e78:
+    ld a, C1AltTargetBypass
+    call ClearObjFlag
+    call ClearResult
+    ret
+
+; Consume a loaded round when available; successful shots return the result byte in A.
+DecGun3Ammo:
+DecC1Count2:
+
+
+    call ClearResult
+    ld a, [wGun3Ammo]
+    cp $00
+    jr z, C1Gun3FireReturn
+
+    ld d, a
+    ld a, [wGun3Ammo]
+    dec a
+    ld [wGun3Ammo], a
+    ld a, d
+    call SetResult
+
+; Return after the third-gun round-consumption check.
+C1Gun3FireReturn:
+jr_000_2e97:
+    ret
+
+; Below six, add one loaded round if BULLET1 is nonzero and set the result; at six, clear flag $80 and the result.
+IncGun2Ammo:
+IncC1Count1:
+
+
+    ld a, [wGun2Ammo]
+    cp C1LoadedAmmoLimit
+    jr nc, C1Gun2LoadFull
+
+    ld a, [wBullet1Count]
+    cp $00
+    jr z, C1Gun2LoadResult
+
+    ld a, [wGun2Ammo]
+    inc a
+    ld [wGun2Ammo], a
+
+; Set the result after the second-gun reserve-count check.
+C1Gun2LoadResult:
+jr_000_2ead:
+    call SetResult
+    ret
+
+
+; Clear the alternate-target bypass and result when the second gun is full.
+C1Gun2LoadFull:
+jr_000_2eb1:
+    ld a, C1AltTargetBypass
+    call ClearObjFlag
+    call ClearResult
+    ret
+
+; Consume a loaded round when available; successful shots return the result byte in A.
+DecGun2Ammo:
+DecC1Count1:
+
+
+    call ClearResult
+    ld a, [wGun2Ammo]
+    cp $00
+    jr z, C1Gun2FireReturn
+
+    ld d, a
+    ld a, [wGun2Ammo]
+    dec a
+    ld [wGun2Ammo], a
+
+Call_000_2ecc:
+    ld a, d
+    call SetResult
+
+; Return after the second-gun round-consumption check.
+C1Gun2FireReturn:
+jr_000_2ed0:
+    ret
+; END MODULE c1_ammo.asm
 ; BEGIN MODULE c2_bullet_call.asm
 
 ; Load one inventory round into a chamber in bank three, then restore the ROM bank.
@@ -3028,7 +7089,113 @@ ExitActionFlag:
     pop bc
     jp EndBankAction
 ; END MODULE action_exit.asm
-INCLUDE "scene_effect_call.asm"
+; BEGIN MODULE scene_effect_call.asm
+
+; Read the current passenger-room effect in bank three, then enter the shared effect selector.
+TrainRoomEffect:
+RoomEffect:
+
+
+    push af
+
+Call_000_2fab:
+    ld a, $03
+    call PushRomBank
+    pop af
+    call TrainRoomFx
+    call PopRomBank
+    jr EffectValue
+
+; Reset object scrolling, read one effect index, and enter the case-specific effect path.
+ScriptEffect:
+
+    call ResetObjScroll
+    call ReadArg
+
+; Store effect index A and dispatch to the case-one or case-two effect bank.
+EffectValue:
+
+jr_000_2fbf:
+    ld [wFxId], a
+    ld a, [wCaseId]
+    cp $00
+    jr nz, EffectValueCaseII
+
+    push af
+    ld a, $02
+    call PushRomBank
+    pop af
+    call PlayC1Effect
+
+Jump_000_2fd3:
+    call PopRomBank
+    ret
+
+
+; Dispatch the selected effect to the Case II bank.
+EffectValueCaseII:
+jr_000_2fd7:
+    push af
+    ld a, $03
+    call PushRomBank
+    pop af
+    call SaveC2Effect
+    call PopRomBank
+    ret
+
+; Read an effect index and show the case-two effect without saving the prior scene again.
+ScriptC2Effect:
+
+
+    call ReadArg
+    ld [wFxId], a
+    push af
+    ld a, $03
+    call PushRomBank
+    pop af
+    call ShowC2Effect
+
+Jump_000_2ff5:
+    call PopRomBank
+    ret
+
+; Case I reads one end-effect index; Case II reads no operand and restores the saved effect.
+FinishEffect:
+
+
+Jump_000_2ff9:
+    ld a, [wCaseId]
+    cp $00
+    jr nz, FinishEffectCaseII
+
+Jump_000_3000:
+    call ResetObjScroll
+    call ReadArg
+    ld [wFxId], a
+    push af
+    ld a, $02
+    call PushRomBank
+    pop af
+    call FinishC1Effect
+    call PopRomBank
+    ret
+
+
+; Restore the saved Case II scene effect.
+FinishEffectCaseII:
+jr_000_3017:
+    push af
+
+Call_000_3018:
+    ld a, $03
+    call PushRomBank
+    pop af
+
+Call_000_301e:
+    call RestoreC2Effect
+    call PopRomBank
+    ret
+; END MODULE scene_effect_call.asm
 ; BEGIN MODULE script_audio.asm
 
 ; Read one script argument and pass it to PlayAudio.
@@ -3044,14 +7211,11 @@ ScriptPlayAudio:
 ; Read one argument before adding coins and searching the list.
 AddCoinFindArg:
 AddCountFindArg:
-
-
     call ReadArg
 
-; Add wArg0 to Case I coins, use the returned zero byte for list search, and refresh lists.
+; AddC1Coins returns zero in A, which is also the inventory ID for coins.
 AddCoinFind:
 AddCountFind:
-
 Call_000_302f:
     call AddC1Coins
 
@@ -3064,14 +7228,12 @@ Call_000_3032:
 ; END MODULE c1_coin_find.asm
 ; BEGIN MODULE c1_cash.asm
 
-; Remove flagged items seven and $54, set their states, clear the Case I coin count, refresh value zero, and draw room $16.
+; Remove any bills and all coins, then redraw Joe's alley.
 ClearC1Cash:
 ClearC1Count:
-
-
 Call_000_303f:
 Jump_000_303f:
-    ld a, $07
+    ld a, C1ItemTwentyDollarBill
     call ReadItemFlag
     ld a, [wStateResult]
 
@@ -3080,32 +7242,32 @@ Jump_000_3047:
     jr z, C1ClearCashSecondBill
 
 Jump_000_304b:
-    ld a, $07
+    ld a, C1ItemTwentyDollarBill
     call DropListValue
 
 Call_000_3050:
-    ld a, $07
+    ld a, C1ItemTwentyDollarBill
     call ClearItemFlag
-    ld a, $07
+    ld a, C1ItemTwentyDollarBill
     call SetItemState
 
-; Check and remove the second twenty-dollar bill instance.
+; The two bills share a name but have separate inventory flags.
 C1ClearCashSecondBill:
 jr_000_305a:
-    ld a, $54
+    ld a, C1ItemTwentyDollarBillAlt
     call ReadItemFlag
     ld a, [wStateResult]
     and $01
     jr z, C1ClearCashCoins
 
-    ld a, $54
+    ld a, C1ItemTwentyDollarBillAlt
     call DropListValue
-    ld a, $54
+    ld a, C1ItemTwentyDollarBillAlt
     call ClearItemFlag
-    ld a, $54
+    ld a, C1ItemTwentyDollarBillAlt
     call SetItemState
 
-; Clear the coin count after checking both bill instances.
+; Refresh the coin entry even if Ace had neither bill.
 C1ClearCashCoins:
 jr_000_3075:
     call ResumeTextUI
@@ -3143,23 +7305,20 @@ C1RoomEventCall:
 ; END MODULE c1_room_event_call.asm
 ; BEGIN MODULE c1_coin_two.asm
 
-; When the Case I coin count is at least two, add $fe through the original addition/search path and set the result; otherwise clear it.
+; Opcode $67 charges for the bum's tip only if Ace can afford it.
 SpendTwoCoins:
 SpendListTwo:
-
-
     ld a, [wC1Coins]
-    cp $02
+    cp C1BumHintCost
     jr nc, C1SpendTwoCoinsReady
 
     call ClearResult
     ret
 
-
-; Subtract two through the original byte-addition path.
+; AddCoinFind takes an 8-bit delta and refreshes the inventory.
 C1SpendTwoCoinsReady:
 jr_000_30b2:
-    ld a, $fe
+    ld a, LOW(-C1BumHintCost)
     ld [wArg0], a
     call AddCoinFind
 
@@ -3706,7 +7865,136 @@ Call_000_32e0:
     ld [wChangeValue], a
     ret
 ; END MODULE pending.asm
-INCLUDE "list_work.asm"
+; BEGIN MODULE list_work.asm
+
+; Select the operation list source; any nonzero slot low byte adds sixteen before copying.
+CopySlotList:
+
+
+Call_000_32f4:
+    ld bc, wOpList
+    ld a, c
+    ld [wWorkSrc], a
+    ld a, b
+    ld [wWorkSrc+1], a
+
+Call_000_32ff:
+Jump_000_32ff:
+    ldh a, [hItemSlot]
+    cp $00
+    jr z, CopyWorkList
+
+    ld a, [wWorkSrc]
+    ld c, a
+    ld a, [wWorkSrc+1]
+    ld b, a
+    ld hl, OpSlotAlternate
+    add hl, bc
+    ld a, l
+    ld [wWorkSrc], a
+    ld a, h
+    ld [wWorkSrc+1], a
+
+; Compact six source bytes, skipping $ff; leave the destination tail untouched.
+; Preserve both scratch words. Callers clear the regional work list first.
+CopyWorkList:
+
+Call_000_3319:
+jr_000_3319:
+    push af
+    ldh a, [hChangePos]
+    ld l, a
+    ldh a, [hChangePos+1]
+    ld h, a
+
+Call_000_3320:
+    pop af
+    push hl
+    push af
+    ldh a, [hItemSlot]
+    ld l, a
+    ldh a, [hItemSlot+1]
+    ld h, a
+    pop af
+    push hl
+    ld d, a
+    ld a, $00
+    ldh [hItemSlot], a
+    ld a, $00
+    ldh [hItemSlot+1], a
+    ld a, d
+    ld d, a
+    ld a, $00
+    ldh [hChangePos], a
+    ld a, $00
+
+Call_000_333c:
+    ldh [hChangePos+1], a
+    ld a, d
+
+; Read the next of six source bytes from the selected work-list source.
+CopyWorkListScan:
+jr_000_333f:
+    ldh a, [hChangePos]
+    ld l, a
+    ldh a, [hChangePos+1]
+    ld h, a
+    ld a, [wWorkSrc]
+    ld c, a
+    ld a, [wWorkSrc+1]
+    ld b, a
+    add hl, bc
+    ld a, [hl]
+    cp $ff
+    jr z, CopyWorkListAdvance
+
+    ld b, a
+    ldh a, [hItemSlot]
+    ld l, a
+    ldh a, [hItemSlot+1]
+    ld h, a
+    ld a, b
+    ld bc, wWorkList+1
+    add hl, bc
+    ld [hl], a
+    ld d, a
+    ldh a, [hItemSlot]
+    inc a
+    ldh [hItemSlot], a
+    ld a, d
+
+; Advance the source offset and continue until six bytes have been checked.
+CopyWorkListAdvance:
+jr_000_3367:
+    ld d, a
+    ldh a, [hChangePos]
+
+Call_000_336a:
+    inc a
+    ldh [hChangePos], a
+    ld a, d
+    ld d, a
+    ldh a, [hChangePos]
+    cp WorkListInputBytes
+    ld a, d
+    jr c, CopyWorkListScan
+
+    pop hl
+    push af
+    ld a, l
+    ldh [hItemSlot], a
+    ld a, h
+    ldh [hItemSlot+1], a
+    pop af
+    pop hl
+    push af
+    ld a, l
+    ldh [hChangePos], a
+    ld a, h
+    ldh [hChangePos+1], a
+    pop af
+    ret
+; END MODULE list_work.asm
 ; BEGIN MODULE list_end.asm
 
 ; Set the list input and cursor, save the old mode, select the requested mode, and refresh lists.
@@ -4170,7 +8458,120 @@ jr_000_356e:
     pop af
     ret
 ; END MODULE prop1_test.asm
-INCLUDE "prop1_bits.asm"
+; BEGIN MODULE prop1_bits.asm
+
+; Read one property index and enter the existing bit-two setter.
+ScriptSetProp1:
+
+
+    call ReadArg
+; A = property index; set bit 2 in wProp1, with the Case I index $06 presence callback.
+SetProp1:
+
+Call_000_357b:
+    ld [wArg0], a
+    push af
+    ldh a, [hChangePos]
+    ld l, a
+    ldh a, [hChangePos+1]
+    ld h, a
+    pop af
+    push hl
+    ld a, [wArg0]
+    ldh [hChangePos], a
+    xor a
+    ldh [hChangePos+1], a
+    ld bc, wProp1
+    ldh a, [hChangePos]
+    ld l, a
+    ldh a, [hChangePos+1]
+    ld h, a
+    add hl, bc
+    ld a, [hl]
+    or $04
+    ld b, a
+    ldh a, [hChangePos]
+    ld l, a
+    ldh a, [hChangePos+1]
+    ld h, a
+    ld a, b
+    ld bc, wProp1
+    add hl, bc
+    ld [hl], a
+    ld a, [wCaseId]
+    cp $00
+    jr nz, SetProp1RestoreIndex
+
+    ld a, [wArg0]
+    cp $06
+    jr nz, SetProp1RestoreIndex
+
+    ld a, $18
+    call SetObjPresent
+
+; Restore the saved index after the property-one write and optional presence hook.
+SetProp1RestoreIndex:
+jr_000_35bc:
+    pop hl
+    push af
+    ld a, l
+    ldh [hChangePos], a
+    ld a, h
+    ldh [hChangePos+1], a
+    pop af
+    ret
+
+; Read one property index and enter the existing bit-two clearer.
+ScriptClrProp1:
+
+
+    call ReadArg
+; A = property index; clear bit 2 in wProp1 and preserve the scratch index.
+ClearProp1:
+
+Call_000_35c9:
+    ld [wArg0], a
+    push af
+    ldh a, [hChangePos]
+    ld l, a
+    ldh a, [hChangePos+1]
+    ld h, a
+    pop af
+    push hl
+    ld a, [wArg0]
+    ldh [hChangePos], a
+    xor a
+    ldh [hChangePos+1], a
+    ld bc, wProp1
+    ldh a, [hChangePos]
+    ld l, a
+    ldh a, [hChangePos+1]
+    ld h, a
+    add hl, bc
+    ld a, [hl]
+    and $fb
+    ld b, a
+    ldh a, [hChangePos]
+    ld l, a
+    ldh a, [hChangePos+1]
+    ld h, a
+    ld a, b
+    ld bc, wProp1
+    add hl, bc
+    ld [hl], a
+    pop hl
+    push af
+
+Jump_000_35f9:
+    ld a, l
+    ldh [hChangePos], a
+    ld a, h
+    ldh [hChangePos+1], a
+
+Jump_000_35ff:
+    pop af
+    ret
+; END MODULE prop1_bits.asm
 INCLUDE "prop4_bits.asm"
 ; BEGIN MODULE group_header.asm
 
@@ -4825,7 +9226,116 @@ Call_000_3a6b:
     call PopRomBank
     ret
 ; END MODULE change_flush_call.asm
-INCLUDE "action_c2.asm"
+; BEGIN MODULE action_c2.asm
+
+; Keep the regional take-action list limit; resolve the action code, then use the fallback or start its script.
+RunC2Action:
+
+
+Call_000_3a79:
+    ld a, [wCaseId]
+    cp $00
+    jr z, C2ActionLookup
+
+    ld a, [wSelAction]
+    cp SelActionTake
+    jr nz, C2ActionLookup
+
+    ld a, [wListMax]
+    cp JpListFullGroupLimit
+    jr c, C2ActionLookup
+
+    ld a, $93
+    call ShowMsg1
+    ret
+
+
+; Resolve the Case II action code after the regional capacity gate.
+C2ActionLookup:
+jr_000_3a94:
+    push af
+    ld a, $03
+    call PushRomBank
+
+Jump_000_3a9a:
+    pop af
+    call PickC2Action
+    call PopRomBank
+    ld a, [wActionCode]
+    cp $ff
+    jr nz, StartC2Script
+
+    push af
+    ld a, $03
+    call PushRomBank
+    pop af
+    call FallbackC2
+    call PopRomBank
+    ret
+
+; Select the first operation type bank, resolve value and action-code pointers, then enter the script loop.
+StartC2Script:
+
+
+Call_000_3ab6:
+jr_000_3ab6:
+    ld a, [wItemType]
+    ld c, a
+    add a
+    add c
+    ld c, a
+    ld b, $00
+    ld hl, C2ScriptTypes+2
+    add hl, bc
+    ld a, [hl-]
+    push hl
+    call PushRomBank
+    pop hl
+    ld b, [hl]
+    dec hl
+    ld c, [hl]
+    ld a, [wItemId]
+    ld l, a
+    ld h, $00
+    add hl, hl
+    add hl, bc
+    ld a, [hl+]
+    ld c, a
+    ld b, [hl]
+    ld a, [wActionCode]
+    ld l, a
+    ld h, $00
+    add hl, hl
+    add hl, bc
+    ld a, [hl+]
+    ld c, a
+    ld b, [hl]
+    ld a, c
+    ld [wScriptPtr], a
+    ld a, b
+    ld [wScriptPtr+1], a
+
+; Read opcodes through wScriptPtr until $ff; dispatch each opcode, then run completion and restore one bank.
+RunBankScript:
+
+Jump_000_3aea:
+jr_000_3aea:
+    call ReadArg
+    cp $ff
+    jr nz, C2ActionDispatchOpcode
+
+; End the action directly through mode-dependent UI cleanup, then restore its bank.
+EndC2ScriptAction:
+    call ClearTextUI
+    jp PopRomBank
+
+
+; Dispatch a nonterminal Case II opcode and continue the script loop.
+C2ActionDispatchOpcode:
+jr_000_3af7:
+    call DispatchC2Op
+    jr RunBankScript
+; END MODULE action_c2.asm
 ; BEGIN MODULE c2_types.asm
 
 C2ScriptTypes:
@@ -4846,7 +9356,183 @@ jr_000_3b08:
     dw C2Type5Refs ; type 5
     db $08
 ; END MODULE c2_types.asm
-INCLUDE "c2_ops.asm"
+; BEGIN MODULE c2_ops.asm
+
+; Dispatch one Case II opcode through the inline pointer table.
+DispatchC2Op:
+    rst RST_00
+
+C2OpCalls:
+    dw ScriptMsg0 ; opcode $00
+    dw ScriptMsg1 ; opcode $01
+Jump_000_3b13:
+    dw ScriptMsg2 ; opcode $02
+    dw BranchIfSet ; opcode $03
+    dw BranchIfClear ; opcode $04
+    dw CallScript ; opcode $05
+    dw ReturnScript ; opcode $06
+    dw JumpScript ; opcode $07
+    dw BranchFlagSet ; opcode $08
+Jump_000_3b21:
+    dw ScriptSetFlag ; opcode $09
+    dw ScriptClrFlag ; opcode $0a
+    dw ReadStateBit ; opcode $0b; no operand; dispatch A selects state $16
+    dw SetStateBit ; opcode $0c; no operand; dispatch A selects state $18
+    dw ClearStateBit ; opcode $0d; no operand; dispatch A selects state $1a
+    dw ScriptGetState ; opcode $0e
+    dw ScriptSetState ; opcode $0f
+    dw ScriptClrState ; opcode $10
+    ; Pointer to ReadItemArg; split bytes retain the original interior label.
+    db LOW(ReadItemArg) ; opcode $11
+Jump_000_3b32:
+    db HIGH(ReadItemArg)
+    dw SetItemArg ; opcode $12
+    dw ClearItemArg ; opcode $13
+    dw ReadItem2Arg ; opcode $14
+    dw SetItem2Arg ; opcode $15
+    dw ClearItem2Arg ; opcode $16
+    dw BranchAttr0 ; opcode $17
+    dw SetAttr0 ; opcode $18
+    dw ClearAttr0 ; opcode $19
+    dw TestAttr1 ; opcode $1a
+jr_000_3b45:
+    dw SetAttr1 ; opcode $1b
+    dw ClearAttr1 ; opcode $1c
+    dw BranchAttr2 ; opcode $1d
+    dw SetAttr2 ; opcode $1e
+    dw ClearAttr2 ; opcode $1f
+    dw CheckRoomExit ; opcode $20; 2 destination bytes on success
+    dw SetSelStateView ; opcode $21
+    dw ScriptSetStateDraw ; opcode $22
+    ; Pointer to ClearSelStateView; split bytes retain the original interior label.
+    db LOW(ClearSelStateView) ; opcode $23
+jr_000_3b56:
+    db HIGH(ClearSelStateView)
+    dw ScriptClrStateView ; opcode $24
+    dw BranchRoomIs ; opcode $25
+    dw AddSelList ; opcode $26
+    dw KeepSelChange ; opcode $27
+    dw ScriptObjVisible ; opcode $28
+    dw ScriptShowObj ; opcode $29
+    dw ScriptHideObj ; opcode $2a
+    ; Pointer to RefreshObjs; split bytes retain the original interior label.
+    db LOW(RefreshObjs) ; opcode $2b
+Jump_000_3b66:
+    db HIGH(RefreshObjs)
+    dw ScriptMsg3 ; opcode $2c
+    dw PickAltTarget ; opcode $2d
+    dw ScriptHoldText ; opcode $2e; no operand
+    dw ResumeTextUI ; opcode $2f
+    dw ScriptName0 ; opcode $30
+    dw ScriptName1 ; opcode $31
+    dw MatchItemScript ; opcode $32
+    dw DropSelList ; opcode $33
+    dw DropListArg ; opcode $34
+    dw SelectSlot0 ; opcode $35
+    dw SelectSlot1 ; opcode $36
+    dw ExitActionFx ; opcode $37; no operand; ends the action
+    ; Pointer to RemoveChange; split bytes retain the original interior label.
+    db LOW(RemoveChange) ; opcode $38
+Call_000_3b80:
+    db HIGH(RemoveChange)
+    dw ScriptEffect ; opcode $39
+    dw FinishEffect ; opcode $3a; no operand
+    dw PrepRoomMove ; opcode $3b; 2 destination bytes; no exit-state check
+    dw DrawC2Panel ; opcode $3c
+    dw ScriptDropHead ; opcode $3d
+    ; Pointer to ScriptPlayAudio; split bytes retain the original interior label.
+    db LOW(ScriptPlayAudio) ; opcode $3e
+jr_000_3b8c:
+    db HIGH(ScriptPlayAudio)
+    dw ScriptDropChange ; opcode $3f
+    dw C2CounterCall ; opcode $40
+    dw ScriptNoop ; opcode $41
+    dw ClearC2Counter ; opcode $42
+    dw TestRandomLow2 ; opcode $43
+    dw AddQuickArg ; opcode $44
+    ; Pointer to FirstName0; split bytes retain the original interior label.
+    db LOW(FirstName0) ; opcode $45
+Call_000_3b9a:
+    db HIGH(FirstName0)
+    ; Pointer to BranchPackedIs; split bytes retain the original interior label.
+    db LOW(BranchPackedIs) ; opcode $46
+jr_000_3b9c:
+    db HIGH(BranchPackedIs)
+    dw ScriptWaitObjs ; opcode $47
+    dw SlotName0 ; opcode $48
+Jump_000_3ba1:
+    dw ScriptValue0 ; opcode $49
+    dw ScriptValues01 ; opcode $4a
+    ; Pointer to ScriptBuildObjs; split bytes retain the interior label.
+    db LOW(ScriptBuildObjs) ; opcode $4b
+jr_000_3ba6:
+    db HIGH(ScriptBuildObjs)
+    dw AddArgList ; opcode $4c
+    dw TestSelNameArg ; opcode $4d
+    dw DropItemChange ; opcode $4e
+    dw MoveRoomFlush ; opcode $4f; 2 destination bytes; skip state save
+    dw ScriptSetRoom ; opcode $50
+    ; Pointer to SlotName1; split bytes retain the original interior label.
+    db LOW(SlotName1) ; opcode $51
+Call_000_3bb2:
+    db HIGH(SlotName1)
+    dw UseBulletCall ; opcode $52
+    dw TakeBulletCall ; opcode $53
+    dw BranchFlagClr ; opcode $54
+    dw BranchRoomNot ; opcode $55
+    dw BranchPackedNot ; opcode $56
+    dw BlackjackCall ; opcode $57
+    dw Trains2To5Call ; opcode $58
+    dw Trains6To9Call ; opcode $59
+    ; Pointer to RoomCueCall; split bytes retain the original interior label.
+    db LOW(RoomCueCall) ; opcode $5a
+Jump_000_3bc4:
+    db HIGH(RoomCueCall)
+    dw BranchNoAttr2 ; opcode $5b
+    dw TestC2Quarters ; opcode $5c
+    dw DecC2Quarter ; opcode $5d
+    dw TrainFareCall ; opcode $5e
+    dw BranchNoTrainPass ; opcode $5f
+    dw LeaveTrain ; opcode $60
+    dw ClearTrainLinks ; opcode $61
+    dw ShowCarFare ; opcode $62
+    dw TrainRoomEffect ; opcode $63
+    dw SetTrainPass ; opcode $64
+    dw ScriptPutItem ; opcode $65; 1 placement-mode byte
+    dw ScriptC2Effect ; opcode $66
+    ; Pointer to SpendCashOne; split bytes retain the original interior label.
+    db LOW(SpendCashOne) ; opcode $67
+jr_000_3bde:
+    db HIGH(SpendCashOne)
+    dw SpendCashCost ; opcode $68
+    dw BuyChipsCall ; opcode $69
+    dw SellChipsCall ; opcode $6a
+    dw ScriptRet ; opcode $6b
+    dw DesertMoveCall ; opcode $6c
+    dw C2ShopCall ; opcode $6d
+    dw BranchNoAttr0 ; opcode $6e
+    dw HideCarFare ; opcode $6f
+    dw ScriptAddChange ; opcode $70
+    dw CheckCashCall ; opcode $71
+    dw UseC2Cell ; opcode $72
+    dw ReloadC2Map ; opcode $73
+    dw PickListRoom ; opcode $74
+    dw MapPulse23Call ; opcode $75
+    dw MapStepsCall ; opcode $76
+    dw RepeatCue10 ; opcode $77
+    ; Pointer to RefreshItemList; split bytes retain the original interior label.
+    db LOW(RefreshItemList) ; opcode $78
+Jump_000_3c00:
+    db HIGH(RefreshItemList)
+    dw BranchNoFunds ; opcode $79
+    dw BlinkObjTwice ; opcode $7a
+    dw C2ChoiceCall ; opcode $7b
+    dw CallBankScript ; opcode $7c
+    dw JumpBankScript ; opcode $7d
+    dw ScriptWait60 ; opcode $7e
+    dw ResetItemSlots ; opcode $7f
+    dw SaveStateRet ; opcode $80
+; END MODULE c2_ops.asm
     db $00
 
 FixedBankPad:

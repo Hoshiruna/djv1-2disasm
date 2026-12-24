@@ -5,11 +5,989 @@
 
 SECTION "ROM Bank $003", ROMX[$4000], BANK[$3]
 
-INCLUDE "c2_start.asm"
+; BEGIN MODULE c2_start.asm
+
+; Reload the HUD and current Case II view; show opening messages only for resume marker zero.
+; Resumed setup also invalidates graphics caches and re-applies initial state bits.
+InitC2View:
+    ld a, $ff
+    ldh [hBgLoaded], a
+    ldh [hObjLoaded], a
+    xor a
+    ld [wSpriteScrollY], a
+    ld [wScrollY], a
+    ld a, $10
+    ld [wCursorX], a
+    ld a, $80
+    ld [wCursorY], a
+    call FadeOut
+    call RequestTimer
+    call DisableLcd
+    ld a, UiMapIdGameHud
+    call ReadUiMap
+    call LoadBaseGfx
+    call StopTimer
+    call RestoreLcd
+    call BlankOam
+    call DrawC2Marks
+    call RefreshLists
+    call InitC2Bits
+    call PickC2Scene
+    call LoadC2Pal
+    call DrawCursorObjs
+    call SubmitOam
+    call BuildObjList
+    call RedrawScene
+    call FadeIn
+    ld hl, wRoomObjPtr
+    ld d, $18
+    ld a, $ff
+    call FillC2Bytes
+    ld a, $ff
+    ld hl, wListSel
+    ld [hl+], a
+    ld [hl], a
+    ld a, [wCaseResume]
+    cp CaseStartNewMarker
+    jr nz, C2ViewFinishInit
+
+    xor a
+    call ShowMsg0 ; Message Text12Message00: ふと めがさめた・・・。[PAGE] / うっ! / あたまの うしろが ズキズキする![PAGE] / おれは おそるおそる じぶんの / なまえを おもいだしてみた・...
+    ld a, $0d
+    ld [wFxId], a
+    call SaveC2Effect
+    ld a, $0a
+    call PlayAudio
+    ld a, $78
+    call WaitTicks
+    ld a, $01
+    call ShowMsg0 ; Message Text12Message01: おれは シカゴの アパートに いた / はずなのに・・・。[PAGE] / ・・・そうか! / おもいだしたぞ!![PAGE] / そこで おそわれて ラスべガスの / ...
+    ld a, $3c
+    call WaitTicks
+    xor a
+    ld [wFxId], a
+    call ShowC2Effect
+    ld a, $78
+    call WaitTicks
+    ld a, $02
+    call ShowMsg0 ; Message Text12Message02: 「きみの したしい ゆうじんであった ジョー・シーゲルは わたしの /  ぶかで シカゴを まかせていた。[PAGE] /  だが きみも しってのとおり /  やつは ...
+    ld a, $3c
+    call WaitTicks
+    call RestoreC2Effect
+    call RoomCueCall
+    ld a, $03
+    call ShowMsg0 ; Message Text12Message03: ああ・・・そうか。 / おれは にげようとして あたまを / なぐられたんだったな・・・。[PAGE] / ・・・どうやら おれは またしても / たいへんなことに まき...
+
+; Finish view setup after either the opening sequence or a resumed view.
+C2ViewFinishInit:
+jr_003_40a8:
+    ld a, CaseViewReadyMarker
+    ld [wCaseResume], a
+    xor a
+    ld [wInputSel], a
+    ld a, $a0
+    call SetStateBit
+    ld a, $a3
+    call SetStateBit
+    ret
+
+; Counter bytes, item flags and list-end row rely on the earlier StartC2Game clear.
+; Initialize Case II scene, room, object, selection, and original case-specific state fields.
+InitC2Data:
+
+
+    ld a, $ff
+    ld d, $20
+    ld hl, wScriptPtr
+    call FillC2Bytes
+    xor a
+    ld [wInputSel], a
+    xor a
+    ld [wSceneId], a
+    ld [wRoomId], a
+    ld a, $02
+    ld [wChangeMode], a
+    ld [wListMax], a
+    ld a, $ff
+    ld [wOpClass], a
+    ld [wSelAction], a
+    ld [wActionCode], a
+    ld hl, wItemType
+    ld d, $20
+    call FillC2Bytes
+    ld hl, wObjPresent
+    ld d, $18
+    call FillC2Bytes
+    ld hl, wListBase
+    ld d, $59
+    call FillC2Bytes
+    ld hl, wPending
+    ld d, $0c
+    call FillC2Bytes
+    ld hl, wGroupData
+    ld d, $20
+    call FillC2Bytes
+    xor a
+    ld [wC2Washer], a
+    ld [wC2Trash1], a
+    ld [wC2Trash2], a
+    ld [wC2Desk], a
+    ld hl, wObjVisible
+    ld d, $18
+    call FillC2Bytes
+    call InitC2Visible
+    ret
+
+; Fill D bytes at HL with A, preserving the original zero-count wrap.
+FillC2Bytes:
+
+
+Call_003_4125:
+jr_003_4125:
+    ld [hl+], a
+    dec d
+    jr nz, FillC2Bytes
+
+    ret
+; END MODULE c2_start.asm
 INCLUDE "c2_flags.asm"
-INCLUDE "c2_scene.asm"
-INCLUDE "c2_views.asm"
-INCLUDE "c2_marks.asm"
+; BEGIN MODULE c2_scene.asm
+
+Call_003_41ee:
+; Update room state and select its visual scene; special scenes retain their current ID.
+PickC2Scene:
+    call BuildC2Scene
+    ld a, [wCaseResume]
+    cp CaseStartLoadedMarker
+    jr nz, C2SceneSelectVariant
+
+    ld a, [wSceneId]
+    cp SceneConductor1
+    jr z, C2SceneCheckTrainPass
+
+    cp SceneConductor2
+    jr nz, C2SceneSelectVariant
+
+; Retain on ReadTrainPass Z, including its unmatched-room return; then show the conductor.
+C2SceneCheckTrainPass:
+jr_003_4203:
+    call ReadTrainPass
+    jr nz, C2SceneSelectVariant
+
+    ld a, C2VisIdTrainConductor
+    call SetObjVisible
+    jr C2SceneReturn
+
+; Read the visual scene selected by the room and variant index.
+C2SceneSelectVariant:
+jr_003_420f:
+    ld a, [wRoomId]
+    ld l, a
+    ld h, $00
+    add hl, hl
+    ld de, C2SceneRefs
+    add hl, de
+    ld a, [hl+]
+    ld [wRoomDataPtr], a
+    ld a, [hl]
+    ld [wRoomDataPtr+1], a
+    ld a, [wSceneVariant]
+    ld e, a
+    ld d, $00
+    ld a, [wRoomDataPtr]
+    ld l, a
+    ld a, [wRoomDataPtr+1]
+    ld h, a
+    add hl, de
+    ld a, [hl]
+    ld [wSceneId], a
+
+; Return after choosing or retaining the scene.
+C2SceneReturn:
+jr_003_4235:
+    ret
+
+
+; Build the scene-list offset and map patch list from room state records.
+BuildC2Scene:
+Call_003_4236:
+    call ReadC2Room
+    ld b, $09
+    ld a, C2PatchListEnd
+    ld hl, wPatchList
+
+; Fill the next patch-list slot with the terminator.
+C2SceneClearNextPatch:
+jr_003_4240:
+    ld [hl+], a
+    dec b
+    jr nz, C2SceneClearNextPatch
+
+    xor a
+    ld [wSceneVariant], a
+    ld bc, $0000
+
+; Continue building scene variants and patch entries from the current room record.
+ScanC2Patch:
+
+Jump_003_424b:
+jr_003_424b:
+    ld a, [wRoomDataPtr]
+    ld l, a
+    ld a, [wRoomDataPtr+1]
+    ld h, a
+    ld a, [hl]
+    cp C2RoomRecordEnd
+    ret z
+
+    call GroupC2Patch
+    ld a, [wRoomDataPtr]
+    ld l, a
+    ld a, [wRoomDataPtr+1]
+    ld h, a
+    inc hl
+    inc hl
+    inc hl
+    ld a, [hl]
+    ld [wPatchId], a
+    cp C2PatchListEnd
+    ret z
+
+    ld a, [wRoomDataPtr]
+    ld l, a
+    ld a, [wRoomDataPtr+1]
+    ld h, a
+    inc hl
+    ld a, [hl]
+    push bc
+    call ReadStateBit
+    pop bc
+    ld a, [wStateResult]
+    and $01
+    jr z, C2SceneStorePatch
+
+    ld a, [wPatchId]
+    inc a
+    ld [wPatchId], a
+    ld a, [wSceneVariant]
+    ld hl, BitMasks
+    add hl, bc
+    add [hl]
+    ld [wSceneVariant], a
+
+; Store the selected patch ID for this room record.
+C2SceneStorePatch:
+jr_003_4294:
+    ld a, [wPatchId]
+    ld hl, wPatchList
+    add hl, bc
+    ld [hl], a
+    call NextC2State
+    inc c
+    jr ScanC2Patch
+
+    ret
+
+
+; Combine adjacent records sharing a patch base; grouped records bypass the single-bit path.
+GroupC2Patch:
+Call_003_42a3:
+    push hl
+    push de
+    push bc
+    xor a
+    ld [wPatchBits], a
+    ld de, $0000
+
+; Accumulate state bits from adjacent grouped patch records.
+C2SceneGroupNext:
+jr_003_42ad:
+    ld a, [wRoomDataPtr]
+    ld l, a
+    ld a, [wRoomDataPtr+1]
+    ld h, a
+    inc hl
+    ld a, [hl]
+    call ReadStateBit
+    ld a, [wStateResult]
+    and $01
+    jr z, C2SceneCheckGroupEnd
+
+    ld a, [wPatchBits]
+    ld hl, BitMasks
+    add hl, de
+    add [hl]
+    ld [wPatchBits], a
+
+; Check whether the next record continues the patch group.
+C2SceneCheckGroupEnd:
+jr_003_42cc:
+    ld a, [wRoomDataPtr]
+    ld l, a
+    ld a, [wRoomDataPtr+1]
+    ld h, a
+    inc hl
+    inc hl
+    inc hl
+    inc hl
+    ld a, [hl-]
+    cp C2RoomRecordEnd
+    jr z, C2SceneFinishGroup
+
+    ld a, [hl+]
+    cp C2PatchListEnd
+    jr z, C2SceneFinishGroup
+
+    ld [wPatchBase], a
+    inc hl
+    inc hl
+    inc hl
+    cp [hl]
+    jr nz, C2SceneFinishGroup
+
+    inc e
+    call NextC2State
+    jr C2SceneGroupNext
+
+; Return for a single record or prepare the grouped patch ID.
+C2SceneFinishGroup:
+jr_003_42f1:
+    ld a, e
+    cp $00
+    jr nz, C2SceneStoreGroupedPatch
+
+    ld [wPatchBits], a
+    pop bc
+    pop de
+    pop hl
+    ret
+
+
+; Store the grouped patch ID and resume outer record scanning.
+C2SceneStoreGroupedPatch:
+jr_003_42fd:
+    call NextC2State
+    ld a, [wPatchBase]
+    ld c, a
+    ld a, [wPatchBits]
+    add c
+    ld hl, wPatchList
+    pop bc
+    add hl, bc
+    ld [hl], a
+    inc c
+    pop de
+    pop hl
+    ; Discard this call's return address and resume the outer record loop.
+    pop af
+    jp ScanC2Patch
+; END MODULE c2_scene.asm
+; BEGIN MODULE c2_views.asm
+
+; IDs $00..$a0 select 52 shared scene-list starts.
+C2SceneRefs:
+    dw C2View00
+    dw C2View01
+    dw C2View02
+    dw C2View03
+    dw C2View04
+    dw C2View05
+    dw C2View06
+    dw C2View07
+    dw C2View07
+    dw C2View07
+    dw C2View07
+    dw C2View0B
+    dw C2View0C
+    dw C2View0D
+    dw C2View0E
+    dw C2View0F
+    dw C2View10
+    dw C2View11
+    dw C2View06
+    dw C2View13
+    dw C2View14
+    dw C2View15
+    dw C2View16
+    dw C2View17
+    dw C2View17
+    dw C2View17
+    dw C2View17
+    dw C2View1B
+    dw C2View1C
+    dw C2View1B
+    dw C2View1C
+    dw C2View1B
+    dw C2View1C
+    dw C2View1B
+    dw C2View1C
+    dw C2View1B
+    dw C2View1C
+    dw C2View1B
+    dw C2View1C
+    dw C2View1B
+    dw C2View1C
+    db LOW(C2View1B)
+jr_003_4368:
+    db HIGH(C2View1B)
+    dw C2View1C
+    dw C2View2B
+    dw C2View2C
+    dw C2View2C
+    dw C2View2C
+    dw C2View2C
+    dw C2View30
+    dw C2View31
+    dw C2View32
+    dw C2View33
+    dw C2View34
+    db LOW(C2View35)
+jr_003_4380:
+    db HIGH(C2View35)
+    dw C2View36
+    dw C2View37
+    dw C2View38
+    dw C2View39
+    dw C2View3A
+    dw C2View3B
+    dw C2View3C
+    dw C2View3D
+    dw C2View3E
+    dw C2View3F
+    dw C2View40
+    dw C2View41
+    dw C2View42
+    dw C2View43
+    dw C2View44
+    dw C2View45
+    dw C2View0D
+    dw C2View47
+    dw C2View48
+    dw C2View49
+    dw C2View4A
+    dw C2View06
+    dw C2View06
+    dw C2View06
+    dw C2View06
+    dw C2View06
+    dw C2View06
+    dw C2View06
+    dw C2View06
+    dw C2View06
+    dw C2View06
+    dw C2View06
+    dw C2View06
+    dw C2View06
+    dw C2View06
+    dw C2View06
+    dw C2View06
+    dw C2View06
+    dw C2View06
+    dw C2View06
+    dw C2View31
+    dw C2View31
+    dw C2View31
+    dw C2View31
+    dw C2View06
+    dw C2View63
+    dw C2View63
+    dw C2View65
+    dw C2View06
+    dw C2View63
+    dw C2View65
+    dw C2View06
+    dw C2View63
+    dw C2View65
+    dw C2View06
+    dw C2View63
+    db LOW(C2View65)
+jr_003_43f2:
+    db HIGH(C2View65)
+    dw C2View06
+    db LOW(C2View63)
+jr_003_43f6:
+    db HIGH(C2View63)
+    db LOW(C2View65)
+jr_003_43f8:
+    db HIGH(C2View65)
+    dw C2View06
+    db LOW(C2View63)
+jr_003_43fc:
+    db HIGH(C2View63)
+    db LOW(C2View65)
+jr_003_43fe:
+    db HIGH(C2View65)
+    dw C2View06
+    db LOW(C2View63)
+jr_003_4402:
+    db HIGH(C2View63)
+    db LOW(C2View63)
+jr_003_4404:
+    db HIGH(C2View63)
+    db LOW(C2View65)
+jr_003_4406:
+    db HIGH(C2View65)
+    dw C2View06
+    db LOW(C2View63)
+jr_003_440a:
+    db HIGH(C2View63)
+    db LOW(C2View65)
+jr_003_440c:
+    db HIGH(C2View65)
+    dw C2View06
+    db LOW(C2View63)
+jr_003_4410:
+    db HIGH(C2View63)
+    db LOW(C2View65)
+jr_003_4412:
+    db HIGH(C2View65)
+    dw C2View06
+    db LOW(C2View63)
+jr_003_4416:
+    db HIGH(C2View63)
+    dw C2View65
+    dw C2View06
+    dw C2View63
+    dw C2View65
+    dw C2View06
+    dw C2View63
+    dw C2View65
+    dw C2View06
+    db LOW(C2View63)
+jr_003_4428:
+    db HIGH(C2View63)
+    dw C2View65
+    dw C2View06
+    db LOW(C2View63)
+jr_003_442e:
+    db HIGH(C2View63)
+    dw C2View65
+    dw C2View06
+    db LOW(C2View63)
+jr_003_4434:
+    db HIGH(C2View63)
+    dw C2View65
+    dw C2View06
+    db LOW(C2View63)
+jr_003_443a:
+    db HIGH(C2View63)
+    dw C2View65
+    dw C2View06
+    db LOW(C2View63)
+jr_003_4440:
+    db HIGH(C2View63)
+    dw C2View65
+    dw C2View06
+    db LOW(C2View63)
+jr_003_4446:
+    db HIGH(C2View63)
+    dw C2View65
+    dw C2View06
+    dw C2View63
+    db LOW(C2View65)
+jr_003_444e:
+    db HIGH(C2View65)
+    dw C2View06
+    dw C2View63
+    db LOW(C2View65)
+jr_003_4454:
+    db HIGH(C2View65)
+    dw C2View06
+
+C2View00:
+    db C2SceneVegasBath, C2SceneVegasBath
+
+C2View01:
+    db C2SceneVegasBedroom, C2SceneVegasBedroom
+
+C2View02:
+    db C2SceneVegasCasinoHall, C2SceneVegasCasinoHall, C2SceneVegasCasinoHall, C2SceneVegasCasinoHall
+
+C2View03:
+    db C2SceneVegasLobby
+jr_003_4460:
+    db C2SceneVegasLobby
+
+C2View04:
+    db C2SceneVegasCashier
+
+C2View05:
+    db C2SceneVegasBlackjack, C2SceneVegasBlackjack
+
+C2View07:
+    db C2SceneVegasElevator, C2SceneVegasElevator
+
+C2View0B:
+jr_003_4466:
+    db C2SceneVegasSecondFloorHall
+
+C2View0C:
+    db C2SceneVegasThirdFloorHall, C2SceneVegasThirdFloorHall
+
+C2View0D:
+    db C2SceneLaundryHamper, C2SceneLaundryHamper
+
+C2View0E:
+    db C2SceneVegasFourthFloorHall
+jr_003_446c:
+    db C2SceneVegasFourthFloorHall, C2SceneVegasFourthFloorHall, C2SceneVegasFourthFloorHall
+
+C2View0F:
+    db C2SceneVentiniOffice, C2SceneVentiniOffice, C2SceneVentiniOffice
+jr_003_4472:
+    db C2SceneVentiniOffice, C2SceneVentiniOffice, C2SceneVentiniOffice, C2SceneVentiniOffice, C2SceneVentiniOffice, C2SceneVentiniOffice
+jr_003_4478:
+    db C2SceneVentiniOffice, C2SceneVentiniOffice, C2SceneVentiniOffice, C2SceneVentiniOffice, C2SceneVentiniOffice, C2SceneVentiniOffice
+jr_003_447e:
+    db C2SceneVentiniOffice, C2SceneVentiniOffice, C2SceneVentiniOffice, C2SceneVentiniOffice, C2SceneVentiniOffice, C2SceneVentiniOffice
+jr_003_4484:
+    db C2SceneVentiniOffice, C2SceneVentiniOffice, C2SceneVentiniOffice, C2SceneVentiniOffice, C2SceneVentiniOffice, C2SceneVentiniOffice
+jr_003_448a:
+    db C2SceneVentiniOffice, C2SceneVentiniOffice, C2SceneVentiniOffice, C2SceneVentiniOffice, C2SceneVentiniOffice
+
+C2View10:
+    db C2SceneMaloneOffice
+jr_003_4490:
+    db C2SceneMaloneOffice, C2SceneMaloneOffice, C2SceneMaloneOffice, C2SceneMaloneOffice, C2SceneMaloneOffice, C2SceneMaloneOffice
+jr_003_4496:
+    db C2SceneMaloneOffice
+
+C2View11:
+    db SceneLuckyDoor, SceneLuckyDoor, SceneLuckyDoor, SceneLuckyDoor
+
+C2View13:
+    db SceneCleaners
+jr_003_449c:
+    db SceneCleaners, SceneCleaners, SceneCleaners, SceneCleaners, SceneCleaners, SceneCleaners, SceneCleaners, SceneCleaners, SceneCleaners, SceneCleaners, SceneCleaners, SceneCleaners, SceneCleaners, SceneCleaners, SceneCleaners
+
+C2View14:
+    db C2SceneVegasStationFront, C2SceneVegasStationFront, C2SceneVegasStationFront, C2SceneVegasStationFront
+
+C2View15:
+    db C2SceneVegasWaitingHall
+
+C2View16:
+    db C2SceneVegasLuggageClaim
+
+C2View17:
+    db C2SceneVegasPlatformNoTrain, C2SceneVegasPlatformNoTrain, C2SceneVegasPlatformTrain, C2SceneVegasPlatformTrain
+
+C2View1C:
+    db C2SceneTrainPassengerCarB, C2SceneTrainPassengerCarB, SceneConductor2, SceneConductor2
+
+C2View1B:
+    db C2SceneTrainPassengerCarA, SceneConductor1
+
+C2View2B:
+    db C2SceneChicagoWaitingHall, C2SceneChicagoWaitingHall
+
+C2View2C:
+    db C2SceneChicagoPlatformNoTrain, C2SceneChicagoPlatformNoTrain, C2SceneChicagoPlatformTrain, C2SceneChicagoPlatformTrain
+
+C2View30:
+    db C2SceneChicagoStationFront, C2SceneChicagoStationFront, C2SceneChicagoStationFront, C2SceneChicagoStationFront, C2SceneChicagoStationFront, C2SceneChicagoStationFront, C2SceneChicagoStationFront, C2SceneChicagoStationFront
+
+C2View31:
+    db C2SceneCabInterior, C2SceneCabInterior
+
+C2View32:
+    db C2SceneAdisonApartmentFront, C2SceneAdisonApartmentFront, C2SceneAdisonApartmentFront, C2SceneAdisonApartmentFront
+
+C2View33:
+jr_003_44cf:
+    db C2SceneAdisonHallway, C2SceneAdisonHallway
+
+C2View34:
+    db C2SceneAdisonApartment, C2SceneAdisonApartment, C2SceneAdisonApartment, C2SceneAdisonApartment, C2SceneAdisonApartment, C2SceneAdisonApartment, C2SceneAdisonApartment, C2SceneAdisonApartment
+
+C2View35:
+    db C2SceneJoeFront, C2SceneJoeFront, C2SceneJoeFront, C2SceneJoeFront
+
+C2View36:
+    db C2SceneJoeAlley
+
+C2View37:
+    db C2SceneJoeFireEscape
+
+C2View38:
+    db C2SceneJoeOffice, C2SceneJoeOffice
+
+C2View39:
+    db C2SceneJoeRearAlley, C2SceneJoeRearAlley
+
+C2View3A:
+    db C2SceneJoeRearHallway, C2SceneJoeRearHallway
+
+C2View3B:
+    db C2SceneJoeBar, C2SceneJoeBar, C2SceneJoeBar, C2SceneJoeBar, C2SceneJoeBar, C2SceneJoeBar, C2SceneJoeBar, C2SceneJoeBar
+
+C2View3C:
+    db C2SceneJoeCellar, C2SceneJoeCellar
+
+C2View3D:
+    db C2SceneJoeChamber, C2SceneJoeChamber
+jr_003_44f1:
+    db C2SceneJoeChamber, C2SceneJoeChamber
+
+C2View3E:
+    db C2SceneJoeCasino, C2SceneJoeCasino
+
+C2View3F:
+    db C2SceneJoeUpstairsHallway
+
+C2View40:
+    db C2ScenePoliceStationFront, C2ScenePoliceStationFront
+
+C2View41:
+    db C2SceneSugarApartmentFront
+
+C2View42:
+    db C2SceneSugarApartment, C2SceneSugarApartment, C2SceneSugarApartment, C2SceneSugarApartment
+
+C2View43:
+    db C2SceneMorgueFront, C2SceneMorgueFront, C2SceneMorgueFront, C2SceneMorgueFront
+
+C2View44:
+    db C2SceneMorgueReception, C2SceneMorgueReception, C2SceneMorgueReception, C2SceneMorgueReception
+
+C2View45:
+    db C2SceneMorgueColdRoom, C2SceneMorgueColdRoom, C2SceneMorgueColdRoom, C2SceneMorgueColdRoom
+
+C2View47:
+    db C2SceneLaundry, C2SceneLaundry
+
+C2View48:
+    db C2SceneCleanersHallway, C2SceneCleanersHallway, C2SceneCleanersHallway, C2SceneCleanersHallway, C2SceneCleanersHallway, C2SceneCleanersHallway, C2SceneCleanersHallway, C2SceneCleanersHallway, C2SceneCleanersHallway, C2SceneCleanersHallway, C2SceneCleanersHallway, C2SceneCleanersHallway, C2SceneCleanersHallway, C2SceneCleanersHallway, C2SceneCleanersHallway, C2SceneCleanersHallway
+    db C2SceneCleanersHallway, C2SceneCleanersHallway
+jr_003_451d:
+    db C2SceneCleanersHallway, C2SceneCleanersHallway, C2SceneCleanersHallway, C2SceneCleanersHallway, C2SceneCleanersHallway, C2SceneCleanersHallway, C2SceneCleanersHallway, C2SceneCleanersHallway, C2SceneCleanersHallway, C2SceneCleanersHallway, C2SceneCleanersHallway, C2SceneCleanersHallway, C2SceneCleanersHallway, C2SceneCleanersHallway, C2SceneCleanersHallway, C2SceneCleanersHallway
+    db C2SceneCleanersHallway, C2SceneCleanersHallway
+
+C2View49:
+jr_003_452f:
+    db C2SceneOuterOffice, C2SceneOuterOffice
+jr_003_4531:
+    db C2SceneOuterOffice, C2SceneOuterOffice, C2SceneOuterOffice, C2SceneOuterOffice, C2SceneOuterOffice, C2SceneOuterOffice
+
+C2View4A:
+    db C2SceneSecretOffice
+
+C2View06:
+    db C2SceneDesertPalms
+
+C2View63:
+    db C2SceneDesertShrubs
+
+C2View65:
+    db C2SceneDesertTree
+; END MODULE c2_views.asm
+; BEGIN MODULE c2_marks.asm
+
+; Save the HRAM work index, draw Case II room marks, then restore the index.
+DrawC2Marks:
+
+Call_003_453b:
+    push af
+    ldh a, [hChangePos]
+    ld l, a
+    ldh a, [hChangePos+1]
+    ld h, a
+    pop af
+    push hl
+    call DoC2Marks
+
+; Restore the saved mark-work index after drawing.
+C2MarksRestoreIndex:
+jr_003_4547:
+    pop hl
+    push af
+    ld a, l
+    ldh [hChangePos], a
+    ld a, h
+    ldh [hChangePos+1], a
+    pop af
+    ret
+
+; Read four-byte room records; skip markless cells and queue eligible marks until $ff.
+DoC2Marks:
+
+
+Call_003_4551:
+    call ReadC2Room
+
+; Read the next four-byte room mark record.
+C2MarksNextRecord:
+jr_003_4554:
+    ld a, [wRoomDataPtr]
+    ld l, a
+    ld a, [wRoomDataPtr+1]
+    ld h, a
+    ld a, [hl+]
+    cp C2RoomRecordEnd
+    ret z
+
+    cp C2RoomCellNoMark
+    jr z, C2MarksAdvanceRecord
+
+Call_003_4564:
+    call HideC2Mark
+    ld a, [wStateResult]
+    and $01
+    jr nz, C2MarksAdvanceRecord
+
+    ld a, [wRoomDataPtr]
+    ld l, a
+    ld a, [wRoomDataPtr+1]
+    ld h, a
+    ld a, [hl]
+    and $7f
+    call C2MarkPos
+    ld hl, C2MarkTile
+    call QueueTileRect
+
+; Advance four bytes to the next room mark record.
+C2MarksAdvanceRecord:
+jr_003_4582:
+    ld a, [wRoomDataPtr]
+    ld c, a
+    ld a, [wRoomDataPtr+1]
+    ld b, a
+    inc bc
+    inc bc
+    inc bc
+    inc bc
+    ld a, c
+    ld [wRoomDataPtr], a
+    ld a, b
+    ld [wRoomDataPtr+1], a
+    jr C2MarksNextRecord
+
+; For conditional records, map the second byte to an object flag; result bit 0 means hidden.
+HideC2Mark:
+
+Call_003_4598:
+    call ClearResult
+    xor a
+    ldh [hChangePos], a
+    ldh [hChangePos+1], a
+    ld a, [wRoomDataPtr]
+    ld l, a
+    ld a, [wRoomDataPtr+1]
+    ld h, a
+    ld a, [hl]
+    bit 7, a
+    ret z
+
+; Read the ID after the indexed room cell and test its mapped object flag.
+C2MarkCond:
+
+Call_003_45ac:
+    ldh a, [hChangePos]
+    inc a
+    ldh [hChangePos], a
+    ld l, a
+    ld h, $00
+    ld a, [wRoomDataPtr]
+    ld c, a
+    ld a, [wRoomDataPtr+1]
+    ld b, a
+    add hl, bc
+    ld a, [hl]
+    ld [wC2MarkId], a
+    ld e, a
+    ld d, a
+    ld a, $00
+    ldh [hChangePos], a
+    ld a, $00
+    ldh [hChangePos+1], a
+    ld a, d
+
+; Search the mark-condition table for the current ID.
+C2MarkFindCondition:
+jr_003_45cc:
+    ld bc, C2MarkTests
+    ldh a, [hChangePos]
+    ld l, a
+    ldh a, [hChangePos+1]
+    ld h, a
+    add hl, bc
+    ld a, [hl]
+    ld [wC2MarkTest], a
+    cp e
+    jr nz, C2MarkNextCondition
+
+    ld bc, C2MarkTests+1
+    ldh a, [hChangePos]
+    ld l, a
+    ldh a, [hChangePos+1]
+    ld h, a
+    add hl, bc
+    ld a, [hl]
+    call ReadObjFlag
+    ld a, [wStateResult]
+    and $01
+    jp z, SetResult
+
+    jp ClearResult
+
+
+; Advance to the next mark-condition pair.
+C2MarkNextCondition:
+jr_003_45f6:
+    ldh a, [hChangePos]
+    inc a
+    inc a
+    ldh [hChangePos], a
+    jr C2MarkFindCondition
+
+C2MarkTests:
+    db C2TargetVegasHamperLid, C2VegasHamperMarkRevealed
+    db C2StateTrain6BoardingDoorOpen, C2Train6AccessEnabled
+    db C2StateTrain6DestinationDoorOpen, C2Train6AccessEnabled
+    db C2StateTrain7BoardingDoorOpen, C2Train7AccessEnabled
+    db C2StateTrain7DestinationDoorOpen, C2Train7AccessEnabled
+    db C2StateTrain8BoardingDoorOpen, C2Train8AccessEnabled
+    db C2StateTrain8DestinationDoorOpen, C2Train8AccessEnabled
+    db C2StateTrain9BoardingDoorOpen, C2Train9AccessEnabled
+    db C2StateTrain9DestinationDoorOpen, C2Train9AccessEnabled
+    db C2StateTrain2BoardingDoorOpen, C2Train2AccessEnabled
+    db C2StateTrain2DestinationDoorOpen, C2Train2AccessEnabled
+    db C2StateTrain3BoardingDoorOpen, C2Train3AccessEnabled
+    db C2StateTrain3DestinationDoorOpen, C2Train3AccessEnabled
+    db C2StateTrain4BoardingDoorOpen, C2Train4AccessEnabled
+    db C2StateTrain4DestinationDoorOpen, C2Train4AccessEnabled
+    db C2StateTrain5BoardingDoorOpen, C2Train5AccessEnabled
+    db C2StateTrain5DestinationDoorOpen, C2Train5AccessEnabled
+    db C2StateJoeShelvesOpen, C2ShelvesOpen
+    db C2StateOuterOfficeSecretDoorOpen, C2Bullseye
+
+; Return BC=$98cf plus row*32 and column decoded from A; preserve HL.
+C2MarkPos:
+
+Call_003_4624:
+    push hl
+    push af
+    and $07
+    swap a
+    ld l, a
+    ld h, $00
+    add hl, hl
+    pop af
+    swap a
+    and $07
+
+; Combine the decoded row and column into a map address.
+C2MarkFinishPosition:
+jr_003_4633:
+    or l
+    ld l, a
+    ld bc, $98cf
+    add hl, bc
+    ld c, l
+    ld b, h
+    pop hl
+    ret
+; END MODULE c2_marks.asm
 INCLUDE "c2_room.asm"
 ; BEGIN MODULE c2_room_fx.asm
 ; Match previous-room records for the scene effect; use $06 if none match.
@@ -81,7 +1059,150 @@ Call_003_4c9e:
     pop hl
     ret
 ; END MODULE c2_room_fx.asm
-INCLUDE "c2_cab.asm"
+; BEGIN MODULE c2_cab.asm
+
+; Match a packed cab menu code to one of the five destination rooms.
+PickCabStop:
+PickC2Room:
+
+
+    ld bc, $0000
+    ld a, [hl]
+    ld hl, CabPickKeys
+    ld d, CabStops
+
+; Compare the selected menu code with the next cab key.
+FindCabKey:
+
+jr_003_4cbe:
+    cp [hl]
+    jr z, CheckCabStop
+
+    inc hl
+    inc c
+    dec d
+    jr nz, FindCabKey
+
+    ld a, [wListPick]
+    sub InputSelListFirst
+    ld [wListMarkRow], a
+    call ClearListMarkCall
+    call WaitFrame
+    ret
+
+; Read the matching destination and compare it with the current room.
+CheckCabStop:
+
+
+jr_003_4cd5:
+    ld hl, CabPickRooms
+    add hl, bc
+    ld a, [hl]
+    ld hl, wRoomId
+    cp [hl]
+    jr z, CabAlreadyHere
+
+    push af
+    ld a, [wRoomId]
+    cp CabAtChicago
+    jr nz, SetCabRoom
+
+    ld a, C2NewsBoth
+    call ReadObjFlag
+    jr z, SetCabRoom
+
+    ld a, C2NewsLeft
+    call SetObjFlag
+
+; Restore the selected destination, set the room, and finish the ride.
+SetCabRoom:
+
+jr_003_4cf4:
+    pop af
+    ld [wRoomId], a
+    call FinishCabRide
+    ret
+
+; Let Gabby point out that the selected destination is the current stop, then restore the text lists.
+CabAlreadyHere:
+
+
+jr_003_4cfc:
+    ld a, $46
+    call ShowMsg1 ; Message Text14Message46: うんてんしゅは しばらく あっけに / とられていたが わらって いった。[PAGE] / 「エース どうかしてるぜ。 /  そとを みてみろよ。 /  ここが そのばし...
+    call RestoreTextLists
+    ret
+
+; Play Gabby's departure and arrival messages around the original cab effect, then restore the lists.
+FinishCabRide:
+FinishC2Pick:
+
+
+Call_003_4d05:
+    call ResetObjScroll
+    call MapPulse10Call
+    ld a, $48
+    call ShowMsg1 ; Message Text14Message48: いきさきを きくと うんてんしゅは / げんきよく いった。[PAGE] / 「しょうちしたぜ!」[PAGE] / タクシーは はしりだした・・・。[END]
+    call PlayCabRide
+    ld a, $49
+    call ShowMsg1 ; Message Text14Message49: キキーッ!![END]
+    ld a, $4a
+    call ShowMsg1 ; Message Text14Message4A: うんてんしゅは タクシーを とめて / いった。[PAGE] / 「エース ついたぜ!」[END]
+    call MapPulse10Call
+    call RestoreTextLists
+    ret
+
+CabPickKeys:
+C2PickKeys:
+    db CabChicago
+    db CabAdison
+    db CabPeoria
+    db CabCottage
+    db CabMorgue
+
+CabPickRooms:
+C2PickRooms:
+    db CabAtChicago
+    db CabAtAdison
+    db CabAtPeoria
+    db CabAtCottage
+    db CabAtMorgue
+
+; Play the cab animation eight times; cue audio when the remaining counter reaches two.
+PlayCabRide:
+PlayC2PickFx:
+
+Call_003_4d2e:
+    ld c, CabRideLoops
+
+; Reset the sprite position and play one cab animation.
+CabRideLoop:
+
+jr_003_4d30:
+    ld a, $48
+    ldh [hSpriteX], a
+    ld a, $00
+    ldh [hSpriteY], a
+    push bc
+    ld a, AnimCabRide
+    call PlayBankAnim
+    pop bc
+    ld a, $02
+    cp c
+    jr nz, NextCabLoop
+
+    ld a, $33
+    call PlayAudio
+
+; Count down the remaining cab animations.
+NextCabLoop:
+
+jr_003_4d49:
+    dec c
+    jr nz, CabRideLoop
+
+    ret
+; END MODULE c2_cab.asm
 ; BEGIN MODULE c2_train_ids.asm
 
 ; Return BC as the byte-sized current room minus TrainRoomBase, with B zero; no range check.
@@ -166,8 +1287,338 @@ C2RoomFlag:
     ld a, [hl]
     ret
 ; END MODULE c2_train_ids.asm
-INCLUDE "chip_exchange.asm"
-INCLUDE "c2_item_map.asm"
+; BEGIN MODULE chip_exchange.asm
+; Start at zero and cap the purchase at the space left in the chip balance.
+BuyChips:
+    ld a, ChipBalanceMax
+    ld hl, wChips
+    sub [hl]
+    cp ChipExchangeLimit
+    jr c, ChipBuySetLimit
+
+    ld a, ChipExchangeLimit
+
+ChipBuySetLimit:
+jr_003_4d98:
+    ld [wChipLimit], a
+    call ScriptHoldText
+    ld a, $85
+    call ShowMsg0 ; Message Text13Message05: おんなは いった。[END]
+    xor a
+    ld [wChipCount], a
+    ld a, $35
+    call ShowMsg3 ; Message Text18Message35: 「チップは 1まい 5ドルです。 /  なんまいの チップに /  こうかんしますか?」 /           [NUM8_WRAM:C3C5] まい[WAIT_END]
+    call ChooseChipCount
+    ld a, [wStateResult]
+    and $01
+    jr z, ChipBuyAttemptPurchase
+
+    call ResumeTextUI
+    ret
+
+; Debit cash before crediting chips. Even a zero purchase checks the inventory flag.
+ChipBuyAttemptPurchase:
+jr_003_4dba:
+    call CalcChipCost
+    call SpendC2Cash
+    ld a, [wStateResult]
+    and $01
+    jr z, ChipBuyInsufficientCash
+
+    ld a, $37
+    call ShowMsg3 ; Message Text18Message37: 「ごうけい [NUM8_WRAM:A7C8]ドルに /  なります。 /  ありがとうございました。」[END]
+    call ResumeTextUI
+    ld a, [wChipCount]
+    ld hl, wChips
+    add [hl]
+    ld [hl], a
+    call RefreshLists
+    ld a, C2ListItemChips
+    call ReadItemFlag
+    ret nz
+
+    ld a, C2ListItemChips
+    ld [wArg0], a
+    call AddItemList
+    ret
+
+ChipBuyInsufficientCash:
+jr_003_4de9:
+    ld a, $99
+    call ShowMsg0 ; Message Text13Message19: 「おかねが たりませんよ。」[END]
+    call ResumeTextUI
+    ret
+
+; A confirms the current count, including zero. B sets the result to cancel.
+ChooseChipCount:
+Call_003_4df2:
+    call WaitFrame
+
+ChipCountPollInput:
+jr_003_4df5:
+    call ClearResult
+    call PollJoy
+    ld a, [wJoyPress]
+    and PADF_A
+    jr z, ChipCountCheckCancel
+
+    ld a, $19
+    call PlayAudio
+    ret
+
+ChipCountCheckCancel:
+jr_003_4e08:
+    ld a, [wJoyPress]
+    and PADF_B
+    jr z, ChipCountCheckDirection
+
+    ld a, $2f
+    call PlayAudio
+    call SetResult
+    ret
+
+; Holding a direction repeats. Down or right takes priority over up or left.
+ChipCountCheckDirection:
+jr_003_4e18:
+    ld a, [wJoyHeld]
+    and PADF_DOWN | PADF_RIGHT
+    jr nz, ChipCountIncrease
+
+    ld a, [wJoyHeld]
+    and PADF_UP | PADF_LEFT
+    jr nz, ChipCountDecrease
+
+    jr ChipCountPollInput
+
+ChipCountIncrease:
+jr_003_4e28:
+    ld a, [wChipCount]
+    ld hl, wChipLimit
+    cp [hl]
+    jr z, ChipCountPollInput
+
+    inc a
+    ld [wChipCount], a
+
+; Only changes to the displayed count incur the repeat delay.
+ShowChipCount:
+jr_003_4e35:
+    ld a, C2ListMarkChipCount
+    ld [wListMark], a
+    call ShowListText
+    call SubmitMapQueue
+    ld a, ChipRepeatTicks
+    call WaitTicks
+    jr ChipCountPollInput
+
+ChipCountDecrease:
+jr_003_4e47:
+    ld a, [wChipCount]
+    cp $01
+    jr c, ChipCountPollInput
+
+    dec a
+    ld [wChipCount], a
+    jr ShowChipCount
+
+; Start at the maximum sale, limited by the chips Ace owns.
+SellChips:
+    ld a, ChipExchangeLimit
+    ld [wChipCount], a
+    ld a, [wChips]
+    cp ChipExchangeLimit
+    jr nc, ChipSellChooseCount
+
+    ld [wChipCount], a
+
+ChipSellChooseCount:
+jr_003_4e63:
+    ld a, [wChipCount]
+    ld [wChipLimit], a
+    ld a, $36
+    call ShowMsg3 ; Message Text18Message36: 「チップは 1まい 5ドルです。 /  なんまいを おかねに /  こうかんしますか?」 /           [NUM8_WRAM:C3C5] まい[WAIT_END]
+    call ChooseChipCount
+    ld a, [wStateResult]
+    and $01
+    ret nz
+
+    call CalcChipCost
+    ld a, $37
+    call ShowMsg3 ; Message Text18Message37: 「ごうけい [NUM8_WRAM:A7C8]ドルに /  なります。 /  ありがとうございました。」[END]
+    ld a, [wChips]
+    ld hl, wChipCount
+    sub [hl]
+    ld [wChips], a
+    ld a, [wArg0]
+    call AddC2Cash
+    call RefreshLists
+    ret
+
+; Both directions use the same price. wArg0 = 4 * count + count.
+CalcChipCost:
+Call_003_4e93:
+    ld a, [wChipCount]
+    add a
+    add a
+    ld hl, wChipCount
+    add [hl]
+    ld [wArg0], a
+    ret
+; END MODULE chip_exchange.asm
+; BEGIN MODULE c2_item_map.asm
+
+; Update the mapped category counter, derive its item flag ID, and retain the existing-item list branch.
+MapC2ListItem:
+
+
+    call ClearResult
+    ld bc, wListPacked
+    ldh a, [hItemSlot]
+    ld l, a
+    ldh a, [hItemSlot+1]
+    ld h, a
+    add hl, bc
+    ld a, [hl]
+    ld e, a
+    ld bc, $0000
+
+; Compare the packed item with the next counted category.
+C2ListMapNextKind:
+jr_003_4eb2:
+    ld hl, C2ListItemKinds
+    add hl, bc
+    ld a, [hl]
+    cp $ff
+    ret z
+
+    cp e
+    jr z, C2ListMapCountKind
+
+    inc bc
+    inc bc
+    jr C2ListMapNextKind
+
+; Update the matched category count and derive its item flag.
+C2ListMapCountKind:
+jr_003_4ec1:
+    ld hl, C2ListItemKinds+1
+    add hl, bc
+    ld a, [hl]
+    push bc
+    call CountC2Item
+    pop bc
+    ld hl, C2ListItemKinds+1
+    add hl, bc
+    ld a, [hl]
+    cp C2ItemKindTenDollars
+    jr z, C2ListMapCheckExisting
+
+    dec a
+
+; Check whether the aggregate item is already registered.
+; New-item slot update: replace packed byte; decoded value and operation ID stay loose here.
+C2ListMapCheckExisting:
+jr_003_4ed5:
+    push af
+    call ReadItemFlag
+    jr nz, C2ListMapRefreshExisting
+
+    pop af
+    ld b, a
+    ldh a, [hItemSlot]
+    ld l, a
+    ldh a, [hItemSlot+1]
+    ld h, a
+    ld a, b
+    ld bc, wListPacked
+    add hl, bc
+    ld [hl], a
+    call SetItemFlag
+    ret
+
+
+; Refresh using the retained search group; set success after return even if the search missed.
+C2ListMapRefreshExisting:
+jr_003_4eed:
+    pop af
+    ld [wFindListValue], a
+    call FindListValue
+    ld a, [wFoundGroup]
+    ld [wOpByte], a
+    call RefreshListMode
+    call SetResult
+    ret
+
+; Dispatch category zero to four to the original counter update.
+CountC2Item:
+
+
+Call_003_4f01:
+    rst RST_00
+
+C2ItemCounters:
+    dw AddC2Ten
+    dw AddC2Dollar
+    dw AddC2Quarter
+    dw AddC2Bullet
+    dw AddC2Cell
+
+; Add ten dollars to Case II cash.
+AddC2Ten:
+AddC2Word10:
+    ld a, $0a
+
+; Add A to Case II cash with carry into the high byte.
+AddC2Cash:
+AddC2Word:
+
+Call_003_4f0e:
+jr_003_4f0e:
+    ld hl, wC2Cash
+    add [hl]
+    ld [hl+], a
+    ld a, [hl]
+    adc $00
+    ld [hl], a
+    ret
+
+; Add one dollar to Case II cash.
+AddC2Dollar:
+AddC2Word1:
+
+
+    ld a, $01
+    jr AddC2Cash
+
+; Add one Case II quarter with byte wrap.
+AddC2Quarter:
+IncC2Count0:
+
+    ld a, [wC2Quarters]
+    inc a
+    ld [wC2Quarters], a
+    ret
+
+; Add one Case II bullet to the inventory count with byte wrap.
+AddC2Bullet:
+IncC2Count1:
+
+
+    ld a, [wC2Bullets]
+    inc a
+    ld [wC2Bullets], a
+    ret
+
+; Add one Case II battery with byte wrap.
+AddC2Cell:
+IncC2Count2:
+
+
+    ld a, [wC2Cells]
+    inc a
+    ld [wC2Cells], a
+    ret
+; END MODULE c2_item_map.asm
 ; BEGIN MODULE c2_bullets.asm
 
 ; Load one inventory round into the first empty chamber: clear its flag and decrement the inventory count.
@@ -339,7 +1790,132 @@ TestC2Word:
     call SetResult
     ret
 ; END MODULE c2_cash.asm
-INCLUDE "change_ops.asm"
+; BEGIN MODULE change_ops.asm
+; HL = type/value record; apply its property handler, saving the value pointer on the stack.
+ApplyChange:
+
+    ld a, [hl+]
+    push hl
+    rst RST_00
+
+ChangeOps:
+    dw ChangeNone, ChangeProp1, ChangeGroup, ChangeNone, ChangeProp4, ChangeNone
+
+; Restore the value pointer; the group apply helper stores its header unchanged.
+ChangeGroup:
+    pop hl
+    ld a, [hl]
+    call TouchGroup
+    ret
+
+; Discard the saved value pointer and return for types 0, 3 and 5.
+ChangeNone:
+
+    pop hl
+    ret
+
+; Restore the value pointer and set its property type 1 bit.
+ChangeProp1:
+
+    pop hl
+    ld a, [hl]
+    call SetProp1
+    ret
+
+; Restore the value pointer and set its property type 4 bit.
+ChangeProp4:
+
+    pop hl
+    ld a, [hl]
+    call SetProp4
+    ret
+
+; HL = type/value record; return immediately for Case I, otherwise dispatch its undo handler.
+UndoC2Change:
+
+    ld a, [wCaseId]
+    cp $00
+    ret z
+
+    ld a, [hl+]
+    push hl
+    rst RST_00
+
+C2UndoOps:
+    dw ChangeNone, UndoProp1, UndoGroup, ChangeNone, UndoProp4, ChangeNone
+
+; Restore the value pointer and mask its group header with $11.
+UndoGroup:
+    pop hl
+    ld a, [hl]
+    call MaskGroup
+    ret
+
+; Restore the value pointer and clear its property type 1 bit.
+UndoProp1:
+
+    pop hl
+    ld a, [hl]
+    call ClearProp1
+    ret
+
+; Restore the value pointer and clear its property type 4 bit.
+UndoProp4:
+
+    pop hl
+    ld a, [hl]
+    call ClearProp4
+    ret
+
+; Append arg 0/1, apply the record, then copy non-$ff values from six scratch slots to the working list.
+AppendChange:
+
+    ld a, [wPendingLast]
+    inc a
+    ld [wPendingCur], a
+    ld [wPendingLast], a
+    ld l, a
+    ld h, $00
+    add hl, hl
+    ld a, [wArg0]
+    push af
+    ld bc, wPendingOps
+    add hl, bc
+    ld [hl+], a
+    ld a, [wArg1]
+    push af
+    ld [hl-], a
+    call ApplyChangeBank
+    pop af
+    ld [wChangeValue], a
+    pop af
+    ld [wChangeType], a
+    call PrepChangeList
+    ld bc, wWorkList+1
+    ld hl, wListScratch
+    ld e, $00
+
+; Copy the next non-$ff scratch value into the regional working-list base.
+AppendChangeCopyNext:
+jr_003_5080:
+    ld a, [hl+]
+    cp $ff
+    jr z, AppendChangeAdvance
+
+    ld [bc], a
+    inc bc
+
+; Advance the source count until all six scratch slots are checked.
+AppendChangeAdvance:
+jr_003_5087:
+    inc e
+    ld a, WorkListInputBytes
+    cp e
+    jr nz, AppendChangeCopyNext
+
+    call SelectListMode1
+    ret
+; END MODULE change_ops.asm
 ; BEGIN MODULE c2_text_anim.asm
 
 ; Preserve wArg0; in Case II, advance the mob-war text animation when C2TextAnim is set.
@@ -471,7 +2047,149 @@ jr_003_5106:
     call nz, RefreshC2Put
     ret
 ; END MODULE c2_put_group.asm
-INCLUDE "c2_put_confirm.asm"
+; BEGIN MODULE c2_put_confirm.asm
+
+; Accept desk placement or an allowed packed item, show its confirmation, and update attributes and lists.
+; Select slot one and return $ff on success; rejection returns zero.
+CheckC2Put:
+
+
+Call_003_512c:
+    ld a, [wArg0]
+    cp GrpDesk
+    jr z, C2PutAccepted
+
+    call CanC2Put
+    cp $00
+    jr z, C2PutRejected
+
+; Prepare confirmation text for an accepted placement.
+C2PutAccepted:
+jr_003_513a:
+    ld a, [wSelName]
+    ld [wTextName0], a
+    ld a, [wArg0]
+    cp GrpDesk
+    jr z, C2PutDeskMessage
+
+    ld a, $2c ; Message Text18Message2C: [OBJECT_WRAM:37C5]を すてた。[END]
+    jr C2PutConfirmMessage
+
+; Select the desk-specific placement message.
+C2PutDeskMessage:
+jr_003_514b:
+    ld a, $0f ; Message Text18Message0F: [OBJECT_WRAM:37C5]を つくえのなかに / いれた。[END]
+
+; Show the selected confirmation and update list attributes.
+C2PutConfirmMessage:
+jr_003_514d:
+    call ShowMsg3
+    call SelectSlot0
+    call SetAttr1
+    call ClearAttr0
+    call DropSelList
+    call TestAttr2
+    ld a, [wStateResult]
+    and $01
+    jr z, C2PutCheckRefresh
+
+    call RemoveChange
+    call ClearAttr2
+    ld a, [wPendingLast]
+    cp $ff
+    jr z, C2PutSuccess
+
+; Refresh the direct-placement list when required.
+C2PutCheckRefresh:
+jr_003_5173:
+    ld a, [wPutMode]
+    cp PutDirect
+    call z, RefreshC2Put
+
+; Restore slot one and return success.
+C2PutSuccess:
+jr_003_517b:
+    call SelectSlot1
+    ld a, $ff
+    ret
+
+
+; Show the rejected-placement message and return zero.
+C2PutRejected:
+jr_003_5181:
+    ld a, $f3
+    call ShowMsg1 ; Message Text15Message73: ・・・やめたほうが よさそうだ。[END]
+    xor a
+    ret
+
+; Refresh saved list mode zero or one; mode one first calls the original bank-zero helper, while other modes return.
+RefreshC2Put:
+
+
+Call_003_5188:
+    ld a, [wPutList]
+    cp $01
+    jr z, C2PutRefreshPending
+
+    jr c, C2PutRefreshBase
+
+    ret
+
+
+; Prepare and refresh the pending-change list.
+C2PutRefreshPending:
+jr_003_5192:
+    call PrepItemBank
+    ld a, $01
+    ld [wChangeMode], a
+    call RefreshLists
+    ret
+
+
+; Refresh the base list after placement.
+C2PutRefreshBase:
+jr_003_519e:
+    xor a
+    ld [wChangeMode], a
+    call RefreshLists
+    ret
+
+; Return $ff when the packed selection is in the terminated allowlist, otherwise return zero.
+CanC2Put:
+
+
+Call_003_51a6:
+    ld de, $0000
+
+; Compare the packed selection with the next allowed value.
+C2PutScanAllowed:
+jr_003_51a9:
+    ld hl, C2PutAllowed
+    add hl, de
+    ld a, [hl]
+    cp $ff
+    jr z, C2PutNotAllowed
+
+    ld hl, wListPacked
+    cp [hl]
+    jr z, C2PutAllowMatch
+
+    inc e
+    jr C2PutScanAllowed
+
+; Return zero when the allowlist terminator is reached.
+C2PutNotAllowed:
+jr_003_51bb:
+    xor a
+    ret
+
+
+; Return $ff for an allowed packed selection.
+C2PutAllowMatch:
+jr_003_51bd:
+    ld a, $ff
+    ret
+; END MODULE c2_put_confirm.asm
 ; BEGIN MODULE c2_put_allowed.asm
 
 ; Packed list values accepted outside mode three; $ff ends the list.
@@ -1079,7 +2797,187 @@ C2BadProof:
 C2Forbidden:
     db C2PayNote, C2Ledger
 ; END MODULE c2_evidence.asm
-INCLUDE "c2_end_timer.asm"
+; BEGIN MODULE c2_end_timer.asm
+
+; With flag $34 or $3e set, advance the ending timer and dispatch the evidence-dependent sequence only on step 52.
+StepC2End:
+StepC2TimedFx:
+
+Call_003_5649:
+    ld a, C2EndFlag
+    call ReadObjFlag
+    jr nz, C2EndAdvanceTimer
+
+    ld a, C2RingFlag
+    call ReadObjFlag
+    ret z
+
+; Advance the ending timer when either ending condition flag is set.
+C2EndAdvanceTimer:
+jr_003_5656:
+    ld a, [wC2EndTick]
+    inc a
+    ld [wC2EndTick], a
+    cp C2EndDelay
+    ret nz
+
+    ld a, C2RingFlag
+    call ReadObjFlag
+    jr nz, CheckEndDesk
+
+; Without the cigar ring planted, show the goons catching the player and the failure to cover tracks.
+EndNoRing:
+
+    call BlockByGoons
+    ld a, $78
+    call WaitTicks
+    ld a, $ae
+    call ShowMsg1 ; Message Text15Message2E: 「・・・やっと みつけたぜ![PAGE] /  おまえに にげられた おかげで /  べンティーニあにきに こっぴどく /  おこられたんだ! /  なあ ムース・・・。...
+    ld a, $3c
+    call WaitTicks
+    call C2NewsCue10
+    ld a, $b9
+    call ShowMsg1 ; Message Text15Message39: ああ・・・。 / もう すこしで にげきることが / できたのに・・・。[PAGE] / こんなことなら あのへやに だれか / べつの ひとが はいったと / おもわせ...
+
+; Resume text, mark the saved ending event, and run the exit effect.
+FailC2Deadline:
+EndC2TimedFx:
+
+Jump_003_5681:
+jr_003_5681:
+    call ResumeTextUI
+    call MarkC2End
+    jp PlayExitEffect
+
+; Play audio $10, then show the second Vegas Times scene through effect $11.
+C2NewsCue10:
+C2Fx11Cue10:
+
+
+Call_003_568a:
+    ld a, $10
+    call PlayAudio
+    ld a, FxVegasNews2
+    jp SwitchC2Fx
+
+; Announce two men blocking the way, begin their effect six, and play audio nine.
+BlockByGoons:
+C2Fx6Msg94:
+
+
+Call_003_5694:
+    call ResetObjScroll
+    ld a, $94
+    call ShowMsg1 ; Message Text15Message14: とつぜん ふたりの おとこが おれのめの まえに たちはだかった・・・![END]
+    ld a, FxGoons
+    call BeginC2Fx
+    ld a, $09
+    jp PlayAudio
+
+; With the cigar ring planted, test the first desk item; an empty desk leads to framing for Malone's murder.
+CheckEndDesk:
+
+
+jr_003_56a6:
+    ld a, [wDeskItems]
+    cp $ff
+    jr nz, CheckEndClean
+
+    call BlockByGoons
+    ld a, $78
+    call WaitTicks
+    ld a, $33
+    call ShowMsg3 ; Message Text18Message33: 「やっと みつけたぞ![PAGE] /  あの へやに シガーリングを /  おいて ボスと あにきを /  あらそわせようと したんだろうが /  そうは いかない!」...
+    ld a, $3c
+    call WaitTicks
+    call C2NewsCue10
+    ld a, $42
+    call ShowMsg3 ; Message Text18Message42: ああ・・・。 / ほかにも やらなければ いけない / ことが あったようだ・・・。[END]
+    jr FailC2Deadline
+
+; Check for conflicting desk items; failed cleanliness leads to Stogie's blackmail accusation.
+CheckEndClean:
+
+jr_003_56c9:
+    call TestDeskClean
+    ld a, [wStateResult]
+    and $01
+    jr nz, CheckEndProof
+
+    call ResetObjScroll
+    ld a, $c4
+    call ShowMsg1 ; Message Text15Message44: とつぜん ストージーが あらわれて / いった。[END]
+    call StartStogieFx
+    ld a, $78
+    call WaitTicks
+    ld a, $c7
+    call ShowMsg1 ; Message Text15Message47: 「ボスの へやに しのびこんだのは /  おまえだろう・・・?[PAGE] /  けいさつに もっていかれては /  こまるようなものが つくえのなかに はいっていた・・...
+    ld a, $3c
+    call WaitTicks
+    call C2NewsCue10
+    ld a, $ca
+    call ShowMsg1 ; Message Text15Message4A: ああ・・・。 / よけいなものを いれなければ / よかったな・・・。[END]
+    jr FailC2Deadline
+
+; Begin Stogie effect $10 and play audio nine after his appearance message.
+StartStogieFx:
+C2Fx10Cue9:
+
+Call_003_56f7:
+    ld a, FxStogie
+    call BeginC2Fx
+    ld a, $09
+    jp PlayAudio
+
+; Check the three required desk items; missing proof leads to Stogie's insufficient-evidence response.
+CheckEndProof:
+
+
+jr_003_5701:
+    call TestDeskProof
+    ld a, [wStateResult]
+    and $01
+    jr nz, EndNearVegas
+
+    call ResetObjScroll
+    ld a, $c4
+    call ShowMsg1 ; Message Text15Message44: とつぜん ストージーが あらわれて / いった。[END]
+    call StartStogieFx
+    ld a, $78
+    call WaitTicks
+    ld a, $ce
+    call ShowMsg1 ; Message Text15Message4E: 「ボスの へやに しのびこんだのは /  おまえだろう・・・?[PAGE] /  べンティーニあにきが ボスを /  うらぎったように みせかけて /  ふたりを あらそ...
+    ld a, $3c
+    call WaitTicks
+    call C2NewsCue10
+    ld a, $f0
+    call ShowMsg1 ; Message Text15Message70: ああ・・・。 / ざんねんながら しょうこひんが / たりなかったようだ・・・。[END]
+    jp FailC2Deadline
+
+; With both desk checks passed, retain the $52 comparison and show failure to get far enough from the mob war.
+; Entry from StepC2End requires the counter to equal $34, so its early return cannot be taken on that path.
+EndNearVegas:
+
+
+jr_003_5730:
+    ld a, [wC2EndTick]
+    cp C2EndLate
+    ret nc
+
+    call ResetObjScroll
+    call RepeatCue10
+    ld a, $09
+    call PlayAudio
+    ld a, $d1
+    call ShowMsg1 ; Message Text15Message51: とつぜん まちの あちこちから / マシンガンの おとが きこえてきた![PAGE] / しんらいする べンティーニの / うらぎりを ゆるせなかった マロンはぶかに か...
+    ld a, FxVegasNews2
+    call BeginC2Fx
+    ld a, $3c
+    call WaitTicks
+    ld a, $43
+    call ShowMsg3 ; Message Text18Message43: ああ・・・。 / ざんねんながら / にげおくれたようだ・・・。[END]
+    jp FailC2Deadline
+; END MODULE c2_end_timer.asm
 ; BEGIN MODULE c2_escape_gate.asm
 
 ; Require the cigar-ring flag and both desk tests before the ending; the train caller separately checks the ending flag.
@@ -1434,8 +3332,299 @@ C2TimedRooms:
 C2TimedPals:
     db $47, $4a, $43, $44, $45, $46, $48
 ; END MODULE c2_timed_pal.asm
-INCLUDE "c2_lamp.asm"
-INCLUDE "c2_debt.asm"
+; BEGIN MODULE c2_lamp.asm
+
+; With flashlight flag $4d set, dim the light at timer step 29; from 59 run the existing room-dependent expiry branch.
+StepC2Lamp:
+StepC2PalTimer:
+
+Call_003_591b:
+    ld a, C2LampFlag
+    call ReadObjFlag
+    ret z
+
+    ld a, [wC2LampTick]
+    inc a
+    cp LampDimStep
+    jr z, DimC2Lamp
+
+    cp LampEndStep
+    jr nc, ExpireC2Lamp
+
+    ld [wC2LampTick], a
+    ret
+
+; At the original dimming step, update the timer and use the room palette lookup.
+DimC2Lamp:
+
+
+jr_003_5931:
+    ld [wC2LampTick], a
+    call FindC2TimedPal
+    ld a, [wStateResult]
+    and $01
+    jr nz, ShowLampWeak
+
+    call ResetObjScroll
+    ld a, [wC2TimedPal]
+    ld [wScenePalId], a
+    call C2PalNoop
+    call LoadC2Pal
+    call PickC2Scene
+    call ReloadScene
+
+; Show the weak-light text and set the original weak-cell flag.
+ShowLampWeak:
+
+jr_003_5953:
+    ld a, $86
+    call ShowMsg1 ; Message Text15Message06: かいちゅうでんとうの あかりが / めだって うすくなってきた。[END]
+    ld a, C2LampWeak
+    jp SetObjFlag
+
+; Retain the original room-dependent lamp expiry and death branch.
+ExpireC2Lamp:
+
+
+jr_003_595d:
+    call FindC2TimedPal
+    ld a, [wStateResult]
+    and $01
+    jr nz, LampExpiryText
+
+    ld a, [wRoomId]
+    cp RoomJoeOffice
+    jr z, LampExpiryText
+
+    cp RoomJoeRearHallway
+    jr z, LampExpiryText
+
+    call ResetObjScroll
+    ld a, C2LampFlag
+    call ClearObjFlag
+    ld a, $49
+    ld [wScenePalId], a
+    call C2PalNoop
+    call LoadC2Pal
+    call PickC2Scene
+    call ReloadScene
+    call ScriptHoldText
+    ld a, $88
+    call ShowMsg1 ; Message Text15Message08: とつぜん かいちゅうでんとうの / あかりが きえた。[END]
+    ld a, $09
+    call PlayAudio
+    ld a, $e9
+    call ShowMsg1 ; Message Text15Message69: なにも みえないので てさぐりで / あるいた・・・。[PAGE] / おーっとっとっとっ・・・。 / うかつにも あしを すべらせた![END]
+    ld a, $17
+    call PlayAudio
+    call ScriptNoop
+    ld a, $3b
+    call ShowMsg3 ; Message Text18Message3B: ・・・ズデン!!![PAGE] / ころんだひょうしに あたまを ゆかにおもいっきり うちつけてしまった。[PAGE] / うちどころが わるかったらしい。[PAGE] ...
+    call ResumeTextUI
+    call ClearLampFlags
+    ld a, [wC2EventBits]
+    or EvtLamp
+    ld [wC2EventBits], a
+    jp PlayExitEffect
+
+; Show the original lamp expiry text and fall through to flag cleanup.
+LampExpiryText:
+
+
+jr_003_59bb:
+    ld a, $88
+    call ShowMsg1 ; Message Text15Message08: とつぜん かいちゅうでんとうの / あかりが きえた。[END]
+
+; Clear the original flags 76, lamp-on and cell-installed in order.
+ClearLampFlags:
+
+; Clear object flags $76, $4d and $4e in order.
+ClearC2PalFlags:
+
+Call_003_59c0:
+    ld a, C2LampReady
+    call ClearObjFlag
+    ld a, C2LampFlag
+    call ClearObjFlag
+    ld a, C2LampHasCell
+    jp ClearObjFlag
+; END MODULE c2_lamp.asm
+; BEGIN MODULE c2_debt.asm
+
+; Skip excluded rooms and scenes, then check the Stogie visit timer and the police-uniform arrest event.
+CheckC2Watch:
+CheckC2RoomFx:
+
+
+Call_003_59cf:
+    ld hl, C2FxSkipRooms
+    ld a, [wRoomId]
+    ld e, a
+    cp RoomSugarApartment
+    ret nc
+
+; Scan rooms excluded from the Stogie visit and uniform check.
+C2WatchScanRoom:
+jr_003_59d9:
+    ld a, [hl+]
+    cp e
+    ret z
+
+    cp $ff
+    jr nz, C2WatchScanRoom
+
+    ld a, [wSceneId]
+    cp SceneConductor1
+    ret z
+
+    cp SceneConductor2
+    ret z
+
+    call StepC2Debt
+    call CheckC2Uniform
+    ret
+
+; With flags $34/$3e clear, advance the debt timer; at 133 reset it and dispatch the next Stogie visit through the original six-entry table.
+StepC2Debt:
+StepC2RoomTimer:
+
+
+Call_003_59f0:
+    ld a, C2EndFlag
+    call ReadObjFlag
+    ret nz
+
+    ld a, C2RingFlag
+    call ReadObjFlag
+    ret nz
+
+    ld a, [wC2DebtTick]
+    inc a
+    ld [wC2DebtTick], a
+    cp $85
+    ret nz
+
+    call ResetObjScroll
+    call ScriptHoldText
+    xor a
+    ld [wC2DebtTick], a
+    ld a, [wC2DebtStep]
+    inc a
+    ld [wC2DebtStep], a
+    dec a
+    rst RST_00
+
+C2DebtCalls:
+C2RoomFxCalls:
+    dw C2DebtWarn1
+    dw C2DebtWarn2
+    dw C2DebtWarn3
+    dw C2DebtWarn4
+    dw C2DebtWarn5
+    dw C2DebtDeath
+
+; Show Stogie Martin arriving, begin effect $10, and play cue nine.
+C2DebtIntro:
+C2Fx10Msg0C:
+
+Call_003_5a25:
+    ld a, $0c
+    call ShowMsg1 ; Message Text14Message0C: とつぜん だれかが おれの なを / よんだ・・・。[PAGE] / ・・・いやな よかんが する・・・。[PAGE] / ふりむくと ストージー・マーチンが / たって...
+    ld a, FxStogie
+    call BeginC2Fx
+    ld a, $09
+    call PlayAudio
+    ret
+
+; Run the first Stogie warning: the debt deadline is approaching.
+C2DebtWarn1:
+C2TimedMsg0D:
+
+
+    call C2DebtIntro
+    ld a, $78
+    call WaitTicks
+    ld a, $0d
+    call ShowMsg1 ; Message Text14Message0D: 「まだ こんなところを /  ウロウロしているのか?[PAGE] /  はやく しないと きげんに /  まにあわないぜ!」[END]
+    jr EndC2DebtVisit
+
+; Run the second Stogie warning: the boss expects the money.
+C2DebtWarn2:
+C2TimedMsg0E:
+
+    call C2DebtIntro
+    ld a, $78
+    call WaitTicks
+    ld a, $0e
+    call ShowMsg1 ; Message Text14Message0E: 「かねは みつかったのか? /  ボスは 1ぷんたりとも まっては くれないぜ!」[END]
+    jr EndC2DebtVisit
+
+; Run the third Stogie warning: roughly half the time has passed.
+C2DebtWarn3:
+C2TimedMsg0F:
+
+    call C2DebtIntro
+    ld a, $78
+    call WaitTicks
+    ld a, $0f
+    call ShowMsg1 ; Message Text14Message0F: 「のこされた じかんは あと /  はんぶんだ。 /  いそいだほうが いいぜ!」[END]
+    jr EndC2DebtVisit
+
+; Run the fourth Stogie warning: the boss will not forgive the theft.
+C2DebtWarn4:
+C2TimedMsg10:
+
+    call C2DebtIntro
+    ld a, $78
+    call WaitTicks
+    ld a, $10
+    call ShowMsg1 ; Message Text14Message10: 「ボスは おまえの かえりを /  くびを ながくして まっている。[PAGE] /  ボスの きたいを うらぎるなよ!」[END]
+    jr EndC2DebtVisit
+
+; Run the fifth Stogie warning: the next visit will be the last.
+C2DebtWarn5:
+C2TimedMsg11:
+
+    call C2DebtIntro
+    ld a, $78
+    call WaitTicks
+    ld a, $11
+    call ShowMsg1 ; Message Text14Message11: 「これが さいごの けいこくだ![PAGE] /  こんど あうとき おまえが /  やくそくを はたしていなかったら /  いのちはないと おもえ!」[END]
+
+; Show Stogie leaving, resume text, wait sixty ticks, and restore the room effect and audio.
+EndC2DebtVisit:
+FinishC2RoomFx:
+
+jr_003_5a7e:
+    ld a, $12
+    call ShowMsg1 ; Message Text14Message12: そういうと ストージーは たからかにわらいながら さっていった・・・。[END]
+    call ResumeTextUI
+    ld a, $3c
+    call WaitTicks
+    call RestoreC2Effect
+    call RoomCueCall
+    ret
+
+; Run the final Stogie visit, set EvtDebt, and enter the death effect.
+C2DebtDeath:
+C2TimedMsg13:
+
+
+    call C2DebtIntro
+    ld a, $78
+    call WaitTicks
+    ld a, $13
+    call ShowMsg1 ; Message Text14Message13: 「じかんだ・・・。 /  112000ドルを もらおうか![PAGE] /  なにっ・・・!! /  みつけられなかっただと・・・![PAGE] /  しかたがない・・・...
+    ld a, $10
+    call PlayAudio
+    ld a, $d7
+    call ShowMsg0 ; Message Text13Message57: ・・・さすが マフィアの / ころしやだ![PAGE] / ストージーは いっぱつで おれを / しとめた![END]
+    call ResumeTextUI
+    ld a, [wC2EventBits]
+    or EvtDebt
+    ld [wC2EventBits], a
+    jp PlayExitEffect
+; END MODULE c2_debt.asm
 ; BEGIN MODULE c2_police.asm
 
 ; With the police uniform worn outside Sugar's apartment front, a random value of seven triggers arrest, bail, and Stogie killing Ace.
@@ -1488,7 +3677,259 @@ Call_003_5ab7:
 C2FxSkipRooms:
     db RoomVegasCashier, RoomVegasBlackjack, $06, RoomVegasLift1, RoomVegasLift2, RoomVegasLift3, RoomVegasLift4, RoomVegasHamper, RoomVegasVentiniOffice, RoomVegasMaloneOffice, CabAtChicago, RoomVegasHall4, RoomJoeFireEscape, RoomJoeOffice, RoomJoeRearHallway, RoomJoeBar, RoomJoeCellar, RoomJoeChamber, RoomJoeCasino, RoomJoeUpstairsHallway, RoomAdisonApartment, $ff
 ; END MODULE c2_police.asm
-INCLUDE "c2_capture.asm"
+; BEGIN MODULE c2_capture.asm
+
+; In rooms $0a/$0e/$0f/$10, advance the guard timer; on step 40 the casino guard attacks Ace.
+StepC2Guard:
+StepC2FourRooms:
+
+Call_003_5b25:
+    ld a, [wRoomId]
+    cp RoomVegasLift4
+    jr z, TickGuardAttack
+
+    cp RoomVegasHall4
+    jr z, TickGuardAttack
+
+    cp RoomVegasVentiniOffice
+    jr z, TickGuardAttack
+
+    cp RoomVegasMaloneOffice
+    ret nz
+
+; Advance the guard timer and attack only on the original fortieth step.
+TickGuardAttack:
+
+jr_003_5b37:
+    ld a, [wC2GuardTick]
+    inc a
+    ld [wC2GuardTick], a
+    cp GuardAttackStep
+    ret nz
+
+    call ResetObjScroll
+    ld a, $6b
+    call ShowMsg0 ; Message Text12Message6B: しまった! / ようじんぼうに みつかった![END]
+    ld a, $09
+    call PlayAudio
+    ld a, FxBouncer
+    call BeginC2Fx
+    ld a, $78
+    call WaitTicks
+
+; Show the remaining guard attack text, mark its event and play the exit effect.
+EndGuardAttack:
+
+jr_003_5b58:
+    ld a, $6c
+    call ShowMsg0 ; Message Text12Message6C: 「この コソドロめ! /  ここへ しのびこんで くるとは /  とんでもない やろうだ![PAGE] /  ・・・しんでもらうぜ!」[END]
+    call RepeatCue10
+    ld a, $3c
+    call WaitTicks
+    ld a, $6d
+    call ShowMsg0 ; Message Text12Message6D: マシンガンが ごうおんを たてながらおれの からだを ハチのすにした。[PAGE] / ・・・おかげで おれは えいえんの / ねむりに つくことになった・・・。[END]
+    ld a, [wC2EventBits]
+    or EvtGuard
+    ld [wC2EventBits], a
+    jp PlayExitEffect
+
+; In the Vegas hamper, start transport on timer step five and retain the original frisking outcomes.
+StepC2Hamper:
+
+; In room $0d, start dumpster transport on timer step five; retain the item-dependent capture and room transition.
+StepC2Dump:
+StepC2Room0D:
+
+
+Call_003_5b75:
+    ld a, [wRoomId]
+    cp RoomVegasHamper
+    ret nz
+
+    ld a, [wC2HamperTick]
+    inc a
+    ld [wC2HamperTick], a
+    cp HamperRideWait
+    ret nz
+
+    call ResetObjScroll
+    call ScriptHoldText
+    ld a, C2StateVegasHamperOpen
+    call ReadStateBit
+    jr z, StartHamperRide
+
+    ld a, $a8
+    call ShowMsg2 ; Message Text17Message28: とつぜん ふたが しまった。[END]
+    ld a, $12
+    call PlayAudio
+    ld a, C2StateVegasHamperOpen
+    call ClearStateView
+
+; Play the original transport and arrival sequence, then search the carried items.
+StartHamperRide:
+
+jr_003_5ba1:
+    xor a
+    call PlayAudio
+    ld a, $a9
+    call ShowMsg2 ; Message Text17Message29: おれが はいっているのに きづかず / だれかが せんたくものいれを / うごかしはじめた。[PAGE] / トラックに のせられたようだ。 / しばらく ドライブを た...
+    ld a, $12
+    call PlayAudio
+    ld a, C2StateVegasHamperOpen
+    call SetStateDraw
+    ld a, $aa
+    call ShowMsg2 ; Message Text17Message2A: ・・・うっ! / まぶしい!![PAGE] / まわりを みようとして めを / ほそめてみると ふたりの おとこが / おれを じっと みていた![END]
+    call BeginGoonsFx
+    ld a, $78
+    call WaitTicks
+    ld a, $a6
+    call ShowMsg2 ; Message Text17Message26: ふたりの おとこが おれの / ボディーチェックを はじめた。[END]
+    ld a, C2FriskLetter
+    ld [wFindListValue], a
+    call FindListValue
+    ld a, [wStateResult]
+    and $01
+    jr nz, FriskLooseLetter
+
+    ld a, C2Envelope1
+    ld [wFindListValue], a
+    call FindListValue
+    ld a, [wStateResult]
+    and $01
+    jr z, CheckFriskPhoto
+
+    ld a, C2FriskLetter
+    call ReadItemFlag
+    jr z, FriskPackedLetter
+
+; Check for the original photo after no qualifying letter was found.
+; Stored-list letter $19 takes priority over envelope $86 plus clear first bit, then photo $18.
+CheckFriskPhoto:
+
+jr_003_5beb:
+    ld a, C2Photo
+    ld [wFindListValue], a
+    call FindListValue
+    ld a, [wStateResult]
+    and $01
+    jr nz, DieFriskPhoto
+
+; Show the original fatal frisking reply when neither the qualifying letter nor photo was found.
+DieFriskEmpty:
+
+    ld a, $ab
+    call ShowMsg2 ; Message Text17Message2B: そのうち おれを いかしておいても / まったく いみが ないと / おもったのだろう・・・。[PAGE] / ふたりは はなしを はじめた。[PAGE] / 「こいつが...
+    call ResumeTextUI
+    ld a, $05
+    call WaitTicks
+    ld a, $10
+    call PlayAudio
+    ld a, $3c
+    call WaitTicks
+    jp PlayExitEffect
+
+; Play the original fatal frisking outcome when only the photo is found.
+DieFriskPhoto:
+
+
+jr_003_5c14:
+    ld a, $ac
+    call ShowMsg2 ; Message Text17Message2C: そのうち ふたりは シーゲルが / 「D・Y」という イニシャルの / おとこと あくしゅしている / しゃしんを みつけた。[PAGE] / 「おい ムース! /  こ...
+    call ResumeTextUI
+    ld a, $05
+    call WaitTicks
+    ld a, $10
+    call PlayAudio
+    ld a, $3c
+    call WaitTicks
+    jp PlayExitEffect
+
+; Handle the original letter found through the packed list path.
+; After flush/AddChange, DropHeadValue compares only the first head byte; mismatch deletes row one.
+FriskPackedLetter:
+
+
+jr_003_5c2e:
+    ld a, $ad
+    call ShowMsg2 ; Message Text17Message2D: そのうち ふたりは ボンドウェルの / てがみを みつけた。[PAGE] / 「おい みろよ ムース! /  ボスあての てがみだぜ。」[PAGE] / 「・・・そのよう...
+    call ResumeTextUI
+    call FlushChangesCall
+    ld a, $04
+    ld [wArg0], a
+    ld a, $06
+    ld [wArg1], a
+    call AddChange
+    ld a, $01
+    ld a, C2FriskLetter
+    ld [wArg0], a
+    call DropHeadValue
+    ld a, $01
+    jr TakeFriskLetter
+
+; Remove the original letter found directly in the list.
+; DropFoundList uses saved search coordinates after the message/UI calls; it does not search again.
+FriskLooseLetter:
+
+jr_003_5c54:
+    ld a, $ad
+    call ShowMsg2 ; Message Text17Message2D: そのうち ふたりは ボンドウェルの / てがみを みつけた。[PAGE] / 「おい みろよ ムース! /  ボスあての てがみだぜ。」[PAGE] / 「・・・そのよう...
+    call ResumeTextUI
+    call DropFoundList
+    ld a, $01
+    call WaitTicks
+
+; Set the original letter state and remove a carried photo if present.
+TakeFriskLetter:
+
+jr_003_5c64:
+    ld a, C2FriskLetter
+    call SetItemState
+    ld a, C2Photo
+    ld [wFindListValue], a
+    call FindListValue
+    ld a, [wStateResult]
+    and $01
+    jr z, TakeFriskGun
+
+    call DropFoundList
+    ld a, $01
+    call WaitTicks
+    ld a, [wPendingLast]
+    inc a
+    ld [wPendingCur], a
+
+; Remove the original packed gun item if present before entering the laundry.
+TakeFriskGun:
+
+; Remove original packed value 89 if present before entering the laundry.
+TakeFriskGroup:
+
+jr_003_5c87:
+    ld a, C2Gun
+    ld [wFindListValue], a
+    call FindListValue
+    ld a, [wStateResult]
+    and $01
+    jr z, FinishFrisk
+
+    call DropFoundList
+    ld a, $01
+    call WaitTicks
+    ld a, [wPendingLast]
+    inc a
+    ld [wPendingCur], a
+
+; Enter the laundry room and set the original capture flag.
+FinishFrisk:
+
+jr_003_5ca5:
+    ld a, RoomLaundry
+    call EnterRoom
+    ld a, C2Frisked
+    call SetObjFlag
+    call RoomCueCall
+    ret
+; END MODULE c2_capture.asm
 ; BEGIN MODULE c2_hunt.asm
 
 ; After the goons are fooled, in rooms $46..$4a, advance the hunt timer; from step 49 the goons recapture and kill Ace.
@@ -1554,7 +3995,183 @@ Call_003_5cfc:
     call WaitTicks
     ret
 ; END MODULE c2_cue16.asm
-INCLUDE "c2_goons.asm"
+; BEGIN MODULE c2_goons.asm
+
+; Before the goons are fooled, in rooms $46/$47/$48, advance the goons timer; from step nine use the existing capture/escape branches.
+StepC2Goons:
+StepC2ThreeRooms:
+
+
+Call_003_5d07:
+    ld a, C2GoonsFooled
+    call ReadObjFlag
+    ret nz
+
+    ld a, [wRoomId]
+    cp RoomHamper
+    jr z, TickC2Goons
+
+    cp RoomLaundry
+    jr z, TickC2Goons
+
+    cp RoomCleanersHallway
+    ret nz
+
+; Advance the goons timer and choose capture or escape once it reaches nine.
+TickC2Goons:
+
+jr_003_5d1b:
+    ld a, [wC2GoonsTick]
+    inc a
+    ld [wC2GoonsTick], a
+    cp GoonsWait
+    ret c
+
+    ld a, C2HandsFree
+    call ReadObjFlag
+    jr nz, CheckGoonsEscape
+
+; With hands still tied, show the original goons capture and death sequence.
+DieC2Bound:
+
+    call ResetObjScroll
+    call PlayCue16Twice
+    ld a, $c1
+    call ShowMsg2 ; Message Text17Message41: あっ! / あしおとが きこえる! / やつらが もどってきたんだ![END]
+    call BeginGoonsFx
+    ld a, $78
+    call WaitTicks
+    call ScriptHoldText
+    ld a, $c2
+    call ShowMsg2 ; Message Text17Message42: 「あにきは おまえのことなんか /  しらないって いってるぜ。」[PAGE] / そして ピストルを とりだしてから / おれに いった。 / 「なにか いいのこしたい...
+    ld a, $10
+    call PlayAudio
+    ld a, $c3
+    call ShowMsg2 ; Message Text17Message43: おれが ゆいごんを のこすまえに / やつらは おれの しんぞうを / ぶちぬいた。[END]
+    call ResumeTextUI
+    ld a, $3c
+    call WaitTicks
+    ld a, FxVegasNews2
+    call SwitchC2Fx
+    ld a, $c4
+    call ShowMsg2 ; Message Text17Message44: ロープが きれたらなあ。[END]
+    call MarkGoonsEvent
+    jp PlayExitEffect
+
+; With hands free, room $46 uses the door diversion; the other tracked rooms retain the capture sequence.
+CheckGoonsEscape:
+
+
+jr_003_5d69:
+    ld a, [wRoomId]
+    cp RoomHamper
+    jr z, CheckGoonsDoor
+
+; With hands free outside room $46, show the original capture while searching for escape.
+DieC2Flee:
+
+    call ResetObjScroll
+    call PlayCue16Twice
+    call ScriptHoldText
+    ld a, $c1
+    call ShowMsg2 ; Message Text17Message41: あっ! / あしおとが きこえる! / やつらが もどってきたんだ![END]
+    ld a, $c5
+    call ShowMsg2 ; Message Text17Message45: おれが ウロウロしているところを / やつらに みつかってしまった。[END]
+    call ResumeTextUI
+    call BeginGoonsFx
+    ld a, $78
+    call WaitTicks
+    call ScriptHoldText
+    ld a, $cb
+    call ShowMsg2 ; Message Text17Message4B: 「にげようとしていたのか? /  まあ みつけてしまえば そんなこと かんけいないがね。[END]
+    ld a, $cc
+    call ShowMsg2 ; Message Text17Message4C:  あにきは どうして あの てがみを おまえが もっていたのか /  わからないし おまえのことなど /  きいたこともないと いっていた。[PAGE] /  おまえを ...
+    ld a, $10
+    call PlayAudio
+    ld a, $c3
+    call ShowMsg2 ; Message Text17Message43: おれが ゆいごんを のこすまえに / やつらは おれの しんぞうを / ぶちぬいた。[END]
+    call ResumeTextUI
+    ld a, $3c
+    call WaitTicks
+    ld a, FxVegasNews2
+    call SwitchC2Fx
+    ld a, $b0
+    call ShowMsg2 ; Message Text17Message30: ウロウロするまえに なにか / するんだったな。[END]
+    call ResumeTextUI
+    call MarkGoonsEvent
+    jp PlayExitEffect
+
+; Choose the goons search or walk-away branch from the original front-door state bit.
+CheckGoonsDoor:
+
+
+jr_003_5dc0:
+    ld a, C2FrontDoor
+    call ReadStateBit
+    jr nz, FoolC2Goons
+
+; With hands free in room $46 and the front door closed, let the goons search and find Ace.
+DieC2Search:
+
+    call ResetObjScroll
+    call PlayCue16Twice
+    call ScriptHoldText
+    ld a, $c1
+    call ShowMsg2 ; Message Text17Message41: あっ! / あしおとが きこえる! / やつらが もどってきたんだ![END]
+    ld a, $b6
+    call ShowMsg2 ; Message Text17Message36: 「おい スパイク。 /  やつが いなくなっているぜ!」[END]
+    ld a, $b7
+    call ShowMsg2 ; Message Text17Message37: 「でも そとに にげたようすは /  ないな・・・。[PAGE] /  どこか そのへんに かくれて /  いるんじゃないか?」[END]
+    call ResumeTextUI
+    call BeginGoonsFx
+    ld a, $78
+    call WaitTicks
+    call ScriptHoldText
+    ld a, $f2
+    call ShowMsg2 ; Message Text17Message72: とつぜん せんたくものいれから / そとに ほうりだされた。[PAGE] / 「ここに いたのか モグラやろう![END]
+    ld a, $cc
+    call ShowMsg2 ; Message Text17Message4C:  あにきは どうして あの てがみを おまえが もっていたのか /  わからないし おまえのことなど /  きいたこともないと いっていた。[PAGE] /  おまえを ...
+    ld a, $10
+    call PlayAudio
+    ld a, $c3
+    call ShowMsg2 ; Message Text17Message43: おれが ゆいごんを のこすまえに / やつらは おれの しんぞうを / ぶちぬいた。[END]
+    call ResumeTextUI
+    ld a, $3c
+    call WaitTicks
+    jp PlayExitEffect
+
+; Show the open-front-door diversion, mark the goons fooled, and resume the room cue.
+FoolC2Goons:
+
+
+jr_003_5e0c:
+    call ResetObjScroll
+    call PlayCue16Twice
+    call ScriptHoldText
+    ld a, $c1
+    call ShowMsg2 ; Message Text17Message41: あっ! / あしおとが きこえる! / やつらが もどってきたんだ![END]
+    ld a, $09
+    call PlayAudio
+    ld a, $b6
+    call ShowMsg2 ; Message Text17Message36: 「おい スパイク。 /  やつが いなくなっているぜ!」[END]
+    ld a, $a1
+    call ShowMsg2 ; Message Text17Message21: 「ドアが あいている ということは /  やつは にげたんだ![PAGE] /  ・・・あにきの きげんが /  わるくなるかな?[PAGE] /  とにかく あにきに ...
+    call ResumeTextUI
+    ld a, C2GoonsFooled
+    call SetObjFlag
+    jp RoomCueCall
+
+; Set the saved goons-event bit after the original capture branches.
+MarkGoonsEvent:
+SetC2Event1:
+
+
+Call_003_5e34:
+    ld a, [wC2EventBits]
+    or EvtGoons
+    ld [wC2EventBits], a
+    ret
+; END MODULE c2_goons.asm
 ; BEGIN MODULE c2_heat.asm
 
 ; In desert rooms $62/$63 or $66..$a0, advance exposure: warnings at 8/16, mirage at 32, death at 40.
@@ -1838,8 +4455,296 @@ C2Act05:
 C2Act06:
     db $00, $01, $02, $03, $04, $05, $06, $07, $08, $09, $ff
 ; END MODULE c2_action.asm
-INCLUDE "c2_fallback.asm"
-INCLUDE "c2_target.asm"
+; BEGIN MODULE c2_fallback.asm
+
+; Select the Case II fallback reply for wOpClass and wSelAction; return when its selector is $ff.
+FallbackC2:
+    ld a, [wOpClass]
+    add a
+    ld c, a
+    ld b, $00
+    ld hl, C2ReplyRows
+    add hl, bc
+    ld a, [hl+]
+    ld c, a
+    ld a, [hl]
+    ld b, a
+    ld a, [wSelAction]
+    ld l, a
+    ld h, $00
+    add hl, hl
+    add hl, bc
+    inc hl
+    ld a, [hl-]
+    cp $ff
+    ret z
+
+    push hl
+    rst RST_00
+
+C2ReplyCalls:
+    dw C2Reply0
+    dw C2Reply1
+    dw C2Reply2
+
+; Dispatch continuation: pop the saved reply pointer and pass its low byte to message helper 0.
+C2Reply0:
+    pop hl
+    ld a, [hl]
+    call ShowMsg0
+    ret
+
+; Dispatch continuation: pop the saved reply pointer and pass its low byte to message helper 1.
+C2Reply1:
+
+
+    pop hl
+    ld a, [hl]
+    call ShowMsg1
+    ret
+
+; Dispatch continuation: pop the saved reply pointer and pass its low byte to message helper 2.
+C2Reply2:
+
+
+    pop hl
+    ld a, [hl]
+    call ShowMsg2
+    ret
+
+C2ReplyRows:
+    dw C2Rep00
+    dw C2Rep01
+    dw C2Rep02
+    dw C2Rep03
+    dw C2Rep04
+    dw C2Rep05
+    dw C2Rep06
+
+C2Rep00:
+    db $ff, $ff ; Fallback action SelActionLook: script; no table reply
+    db $d3, $00 ; Fallback action SelActionOpen: Text13Message53: うーん・・・。 / あかない・・・。[END]
+    db $ff, $ff ; Fallback action SelActionUse: script; no table reply
+    db $e5, $00 ; Fallback action SelActionPut: Text13Message65: もちもので ないものは / すてられない。[END]
+    db $e1, $00 ; Fallback action SelActionTake: Text13Message61: ・・・とれない。[END]
+    db $2d, $00 ; Fallback action SelActionClose: Text12Message2D: おれ・・・。 / なにを しているのだろう・・・。[END]
+    db $ff, $ff ; Fallback action SelActionHit: script; no table reply
+    db $ff, $ff ; Fallback action SelActionTalk: script; no table reply
+    db $2d, $00 ; Fallback action SelActionMove: Text12Message2D: おれ・・・。 / なにを しているのだろう・・・。[END]
+    db $13, $00 ; Fallback action $09: Text12Message13: よごれと しわで ヨレヨレになった / トレンチコートだ。[END]
+    db $ff, $ff ; Fallback action $0a: silent fallback; no table reply
+
+C2Rep01:
+    db $ff, $ff ; Fallback action SelActionLook: script; no table reply
+    db $ff, $ff ; Fallback action SelActionOpen: script; no table reply
+    db $ff, $ff ; Fallback action SelActionUse: script; no table reply
+    db $e5, $00 ; Fallback action SelActionPut: Text13Message65: もちもので ないものは / すてられない。[END]
+    db $e1, $00 ; Fallback action SelActionTake: Text13Message61: ・・・とれない。[END]
+    db $ff, $ff ; Fallback action SelActionClose: script; no table reply
+    db $2c, $00 ; Fallback action SelActionHit: Text12Message2C: なにも おこらない。[END]
+    db $e3, $00 ; Fallback action SelActionTalk: Text13Message63: ・・・へんじがない。[END]
+    db $2d, $00 ; Fallback action SelActionMove: Text12Message2D: おれ・・・。 / なにを しているのだろう・・・。[END]
+    db $13, $00 ; Fallback action $09: Text12Message13: よごれと しわで ヨレヨレになった / トレンチコートだ。[END]
+    db $ff, $ff ; Fallback action $0a: silent fallback; no table reply
+
+C2Rep02:
+    db $ff, $ff ; Fallback action SelActionLook: script; no table reply
+    db $ff, $ff ; Fallback action SelActionOpen: script; no table reply
+    db $ff, $ff ; Fallback action SelActionUse: script; no table reply
+    db $e5, $00 ; Fallback action SelActionPut: Text13Message65: もちもので ないものは / すてられない。[END]
+    db $e1, $00 ; Fallback action SelActionTake: Text13Message61: ・・・とれない。[END]
+    db $ff, $ff ; Fallback action SelActionClose: script; no table reply
+    db $2c, $00 ; Fallback action SelActionHit: Text12Message2C: なにも おこらない。[END]
+    db $e3, $00 ; Fallback action SelActionTalk: Text13Message63: ・・・へんじがない。[END]
+    db $2d, $00 ; Fallback action SelActionMove: Text12Message2D: おれ・・・。 / なにを しているのだろう・・・。[END]
+    db $13, $00 ; Fallback action $09: Text12Message13: よごれと しわで ヨレヨレになった / トレンチコートだ。[END]
+    db $ff, $ff ; Fallback action $0a: silent fallback; no table reply
+
+C2Rep03:
+    db $ff, $ff ; Fallback action SelActionLook: script; no table reply
+    db $d3, $00 ; Fallback action SelActionOpen: Text13Message53: うーん・・・。 / あかない・・・。[END]
+    db $ff, $ff ; Fallback action SelActionUse: script; no table reply
+    db $ff, $ff ; Fallback action SelActionPut: script; no table reply
+    db $ff, $ff ; Fallback action SelActionTake: script; no table reply
+    db $2d, $00 ; Fallback action SelActionClose: Text12Message2D: おれ・・・。 / なにを しているのだろう・・・。[END]
+    db $2c, $00 ; Fallback action SelActionHit: Text12Message2C: なにも おこらない。[END]
+    db $e3, $00 ; Fallback action SelActionTalk: Text13Message63: ・・・へんじがない。[END]
+    db $2d, $00 ; Fallback action SelActionMove: Text12Message2D: おれ・・・。 / なにを しているのだろう・・・。[END]
+    db $14, $00 ; Fallback action $09: Text12Message14: しわだらけの グレーの ズボンだ。 / ポケットが ついている。[END]
+    db $ff, $ff ; Fallback action $0a: silent fallback; no table reply
+
+C2Rep04:
+    db $ff, $ff ; Fallback action SelActionLook: script; no table reply
+    db $ff, $ff ; Fallback action SelActionOpen: script; no table reply
+    db $ff, $ff ; Fallback action SelActionUse: script; no table reply
+    db $ff, $ff ; Fallback action SelActionPut: script; no table reply
+    db $ff, $ff ; Fallback action SelActionTake: script; no table reply
+    db $ff, $ff ; Fallback action SelActionClose: script; no table reply
+    db $2c, $00 ; Fallback action SelActionHit: Text12Message2C: なにも おこらない。[END]
+    db $e3, $00 ; Fallback action SelActionTalk: Text13Message63: ・・・へんじがない。[END]
+    db $2d, $00 ; Fallback action SelActionMove: Text12Message2D: おれ・・・。 / なにを しているのだろう・・・。[END]
+    db $13, $00 ; Fallback action $09: Text12Message13: よごれと しわで ヨレヨレになった / トレンチコートだ。[END]
+    db $ff, $ff ; Fallback action $0a: silent fallback; no table reply
+
+C2Rep05:
+    db $ff, $ff ; Fallback action SelActionLook: script; no table reply
+    db $ff, $ff ; Fallback action SelActionOpen: script; no table reply
+    db $ff, $ff ; Fallback action SelActionUse: silent fallback; no table reply
+    db $e5, $00 ; Fallback action SelActionPut: Text13Message65: もちもので ないものは / すてられない。[END]
+    db $e1, $00 ; Fallback action SelActionTake: Text13Message61: ・・・とれない。[END]
+    db $ff, $ff ; Fallback action SelActionClose: script; no table reply
+    db $2c, $00 ; Fallback action SelActionHit: Text12Message2C: なにも おこらない。[END]
+    db $e3, $00 ; Fallback action SelActionTalk: Text13Message63: ・・・へんじがない。[END]
+    db $ff, $ff ; Fallback action SelActionMove: script; no table reply
+    db $13, $00 ; Fallback action $09: Text12Message13: よごれと しわで ヨレヨレになった / トレンチコートだ。[END]
+    db $ff, $ff ; Fallback action $0a: silent fallback; no table reply
+
+C2Rep06:
+    db $ff, $ff ; Fallback action SelActionLook: script; no table reply
+    db $ff, $ff ; Fallback action SelActionOpen: script; no table reply
+    db $ff, $ff ; Fallback action SelActionUse: script; no table reply
+    db $ff, $ff ; Fallback action SelActionPut: script; no table reply
+    db $ff, $ff ; Fallback action SelActionTake: script; no table reply
+    db $ff, $ff ; Fallback action SelActionClose: script; no table reply
+    db $ff, $ff ; Fallback action SelActionHit: script; no table reply
+    db $ff, $ff ; Fallback action SelActionTalk: script; no table reply
+    db $ff, $ff ; Fallback action SelActionMove: script; no table reply
+    db $ff, $ff ; Fallback action $09: script; no table reply
+    db $ff, $ff ; Fallback action $0a: silent fallback; no table reply
+; END MODULE c2_fallback.asm
+; BEGIN MODULE c2_target.asm
+
+; Preserve the room-record index low byte around the Case II cursor hit test.
+C2PickTarget:
+    ldh a, [hRoomHitPos]
+    push af
+    call C2FindTarget
+    pop af
+    ldh [hRoomHitPos], a
+    ret
+
+; Read Case II room state and pack the cursor cell from X minus $78 and Y minus $30.
+C2FindTarget:
+
+
+Call_003_60b1:
+    call ReadC2Room
+    ld a, [wCursorY]
+    sub $30
+    srl a
+    srl a
+    srl a
+    ld [wRoomHitCell], a
+    ld a, [wCursorX]
+    sub $78
+    add a
+    and $f0
+    push af
+    ld a, [wRoomHitCell]
+    ld b, a
+    pop af
+    or b
+    ld [wRoomHitCell], a
+
+; Reset the record index, compare the masked room cell, and run the condition test for cells with bit seven set.
+C2ScanTarget:
+
+Jump_003_60d4:
+    ld d, a
+    ld a, $00
+    ldh [hRoomHitPos], a
+    ld a, $00
+    ldh [hRoomHitPos+1], a
+    ld a, d
+    ld a, [wRoomDataPtr]
+    ld c, a
+    ld a, [wRoomDataPtr+1]
+    ld b, a
+    ldh a, [hRoomHitPos]
+    ld l, a
+    ldh a, [hRoomHitPos+1]
+    ld h, a
+    add hl, bc
+    ld a, [hl]
+    cp C2RoomRecordEnd
+    ret z
+
+    ld a, [wRoomDataPtr]
+    ld c, a
+    ld a, [wRoomDataPtr+1]
+    ld b, a
+    ldh a, [hRoomHitPos]
+    ld l, a
+    ldh a, [hRoomHitPos+1]
+    ld h, a
+    add hl, bc
+    ld a, [hl]
+    and $7f
+    ld c, a
+    ld a, [wRoomHitCell]
+    ld b, a
+    ld a, c
+    cp b
+    jr nz, C2NextTarget
+
+    ld a, [wRoomDataPtr]
+    ld c, a
+    ld a, [wRoomDataPtr+1]
+    ld b, a
+    ldh a, [hRoomHitPos]
+    ld l, a
+    ldh a, [hRoomHitPos+1]
+    ld h, a
+    add hl, bc
+    ld a, [hl]
+    bit 7, a
+    jr z, C2StoreTarget
+
+    call C2MarkCond
+    ld a, [wStateResult]
+    and $01
+    ret nz
+
+; Read the current room record second byte; store it as a type-five target and initialize its action.
+C2StoreTarget:
+
+jr_003_6129:
+    ld a, [wRoomDataPtr]
+    ld l, a
+    ld a, [wRoomDataPtr+1]
+    ld h, a
+    inc hl
+    ld a, [hl]
+    ld b, a
+    ldh a, [hItemSlot]
+    ld l, a
+    ldh a, [hItemSlot+1]
+    ld h, a
+    ld a, b
+    ld bc, wItemId
+    add hl, bc
+    ld [hl], a
+    ld a, $05
+    ld b, a
+    ldh a, [hItemSlot]
+    ld l, a
+    ldh a, [hItemSlot+1]
+    ld h, a
+    ld a, b
+    ld bc, wItemType
+    add hl, bc
+    ld [hl], a
+    call InitAction
+    ret
+
+; Advance the Case II room-state pointer and resume scanning with the original A value.
+C2NextTarget:
+
+
+jr_003_6153:
+    call NextC2State
+    jp C2ScanTarget
+; END MODULE c2_target.asm
 INCLUDE "c2_filter.asm"
 ; BEGIN MODULE c2_time.asm
 
@@ -1863,8 +4768,315 @@ Call_003_6244:
     ret
 ; END MODULE c2_time.asm
 INCLUDE "c2_train.asm"
-INCLUDE "c2_desert_anim.asm"
-INCLUDE "credits.asm"
+; BEGIN MODULE c2_desert_anim.asm
+
+; In Case II, select the horizontal or sloping sprite path from the original four-room lists.
+PlayDesertMotion:
+PlayC2RoomAnim:
+    ld a, [wCaseId]
+    cp $00
+    ret z
+
+    ld a, [wRoomId]
+    ld e, a
+    ld hl, FlatDesertRooms
+
+; Scan for a room using the flat travel animation.
+DesertFindFlatRoom:
+jr_003_6d72:
+    ld a, [hl+]
+    cp $ff
+    jr z, DesertStartSlopeSearch
+
+    cp e
+    jr nz, DesertFindFlatRoom
+
+    call MoveDesertFlat
+    ret
+
+
+; Start checking rooms with the sloping travel animation.
+DesertStartSlopeSearch:
+jr_003_6d7e:
+    ld hl, SlopeDesertRooms
+
+; Scan for a room using the sloping travel animation.
+DesertFindSlopeRoom:
+jr_003_6d81:
+    ld a, [hl+]
+    cp $ff
+    ret z
+
+    cp e
+    jr nz, DesertFindSlopeRoom
+
+    call MoveDesertSlope
+    ret
+
+; Reset frame state; at Y eight, draw 112 positions from X $60 down to $f1, stopping after the update reaches $f0.
+MoveDesertFlat:
+MoveC2Anim6C:
+
+
+Call_003_6d8c:
+    ld a, $60
+    ld [wDesertObjX], a
+    xor a
+    ld [wC2AnimFrame], a
+    ld [wC2AnimTick], a
+
+; Draw the next frame of flat travel.
+DesertFlatNextFrame:
+jr_003_6d98:
+    ld a, [wDesertObjX]
+    ldh [hSpriteX], a
+    ld a, $08
+    ldh [hSpriteY], a
+    ld a, AnimDesertFlat
+    call StepBankAnim
+    call DrawRoomObjs
+    call SubmitOam
+    ld a, [wDesertObjX]
+    dec a
+    ld [wDesertObjX], a
+    cp $f0
+    jr nz, DesertFlatNextFrame
+
+    ret
+
+; Reset frame state; draw 80 positions from X $40 down to $f1, lowering Y after every fourth updated X.
+MoveDesertSlope:
+MoveC2Anim6B:
+
+
+Call_003_6db8:
+    ld a, $40
+    ld [wDesertObjX], a
+    ld a, $60
+    ld [wDesertObjY], a
+    xor a
+    ld [wC2AnimFrame], a
+    ld [wC2AnimTick], a
+
+; Draw the next frame of sloping travel.
+DesertSlopeNextFrame:
+jr_003_6dc9:
+    ld a, [wDesertObjX]
+    ldh [hSpriteX], a
+    ld a, [wDesertObjY]
+    ldh [hSpriteY], a
+    ld a, AnimDesertSlope
+    call StepBankAnim
+    call DrawRoomObjs
+    call SubmitOam
+    ld a, [wDesertObjX]
+    dec a
+    ld [wDesertObjX], a
+    and $03
+    jr nz, DesertSlopeCheckEnd
+
+    ld a, [wDesertObjY]
+    dec a
+    ld [wDesertObjY], a
+
+; Check whether sloping travel reached its end position.
+DesertSlopeCheckEnd:
+jr_003_6df0:
+    ld a, [wDesertObjX]
+    cp $f0
+    jr nz, DesertSlopeNextFrame
+
+    ret
+
+FlatDesertRooms:
+C2Anim6CRooms:
+    db RoomDesertBelowTracksB, $6d, $81, $8d, $ff
+
+SlopeDesertRooms:
+C2Anim6BRooms:
+    db $84, RoomDesertAboveTracksB, $93, $9f, $ff
+; END MODULE c2_desert_anim.asm
+; BEGIN MODULE credits.asm
+
+; Display the original ending scene and text sequence with its fades, waits and audio cues.
+PlayEndCredits:
+
+Call_003_6e02:
+    call FadeOut
+    xor a
+    ld [wCreditIndex], a
+    call PlayAudio
+    call DisableLcd
+    call LoadAuxGfx
+    call RestoreLcd
+    call LoadCreditScene
+    call FadeIn
+    xor a
+    ld [wCaseId], a
+    ld a, $0e
+    call PlayAudio
+    ld a, $ff
+    ld [wC1Exit], a
+    xor a
+    ld [wTextFast], a
+    ld [wTextStartX], a
+    ld [wTextNoWrap], a
+    call CreditWait40
+    ld a, $08
+    call DrawCreditText
+    call CreditWait20
+    ld a, $13
+    call DrawCreditText
+    call CreditWait180
+    call NextCreditScene
+    call CreditWait40
+    ld a, $1d
+    call DrawCreditText
+    ld a, $1b
+    call DrawCreditText
+    call CreditWait180
+    call NextCreditScene
+    call CreditWait40
+    ld a, $02
+    call DrawCreditText
+    call CreditWait20
+    ld a, $03
+    call DrawCreditText
+    call CreditWait180
+    call NextCreditScene
+    call CreditWait40
+    ld a, $00
+    call DrawCreditText
+    call CreditWait20
+    ld a, $01
+    call DrawCreditText
+    call CreditWait180
+    call NextCreditScene
+    call CreditWait40
+    ld a, $04
+    call DrawCreditText
+    call CreditWait20
+    ld a, $05
+    call DrawCreditText
+    call CreditWait180
+    call NextCreditScene
+    call CreditWait40
+    ld a, $06
+    call DrawCreditText
+    call CreditWait20
+    ld a, $07
+    call DrawCreditText
+    call CreditWait180
+    call NextCreditScene
+    call CreditWait40
+    ld a, $06
+    call DrawCreditText
+    call CreditWait20
+    ld a, $09
+    call DrawCreditText
+    call CreditWait180
+    call NextCreditScene
+    call CreditWait40
+    ld a, $06
+    call DrawCreditText
+    call CreditWait20
+    ld a, $0a
+    call DrawCreditText
+    call CreditWait180
+    call NextCreditScene
+    call CreditWait40
+    ld a, $0d
+    call DrawCreditText
+    call CreditWait20
+    ld a, $0e
+    call DrawCreditText
+    call CreditWait180
+    call NextCreditScene
+    call CreditWait40
+    ld a, $0f
+    call DrawCreditText
+    call CreditWait20
+    ld a, $10
+    call DrawCreditText
+    call CreditWait180
+    call NextCreditScene
+    call CreditWait40
+    ld a, $0b
+    call DrawCreditText
+    call CreditWait20
+    ld a, $12
+    call DrawCreditText
+    call CreditWait180
+    call NextCreditScene
+    call CreditWait40
+    ld a, $0b
+    call DrawCreditText
+    call CreditWait20
+    ld a, $0c
+    call DrawCreditText
+    call CreditWait180
+    call NextCreditScene
+    call CreditWait40
+    ld a, $0b
+    call DrawCreditText
+    call CreditWait20
+    ld a, $11
+    call DrawCreditText
+    call CreditWait180
+    call NextCreditScene
+    call CreditWait40
+    ld a, $0b
+    call DrawCreditText
+    call CreditWait20
+    ld a, $14
+    call DrawCreditText
+    call CreditWait180
+    call NextCreditScene
+    call CreditWait40
+    ld a, $0b
+    call DrawCreditText
+    call CreditWait20
+    ld a, $15
+    call DrawCreditText
+    call CreditWait180
+    call NextCreditScene
+    call CreditWait40
+    ld a, $16
+    call DrawCreditText
+    ld a, $1c
+    call DrawCreditText
+    call CreditWait180
+    call NextCreditScene
+    call CreditWait40
+    ld a, $17
+    call DrawCreditText
+    call CreditWait20
+    ld a, $18
+    call DrawCreditText
+    call CreditWait180
+    call NextCreditScene
+    call CreditWait40
+    ld a, $17
+    call DrawCreditText
+    call CreditWait20
+    ld a, $19
+    call DrawCreditText
+    call CreditWait180
+    call NextCreditScene
+    call CreditWait40
+    ld a, $17
+    call DrawCreditText
+    call CreditWait20
+    ld a, $1a
+    call DrawCreditText
+    call CreditWait180
+    call NextCreditScene
+    call CreditWait40
+    ld a, $1e
+    call DrawCreditText
+    call CreditWait180
+    ret
+; END MODULE credits.asm
 ; BEGIN MODULE credit_scene.asm
 
 ; Read the next case/scene pair, load its background and graphics, then increment the scene index.
